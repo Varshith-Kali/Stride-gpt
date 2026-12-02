@@ -61,7 +61,6 @@ const GENERIC_TOKENS = new Set([
   "on",
 ]);
 
-/** Canonical Mermaid node ID for the i-th component in a DFD. */
 export function getDfdNodeId(index: number): string {
   return `N${index}`;
 }
@@ -85,11 +84,6 @@ function tokenize(s: string, stopTokens?: ReadonlySet<string>): string[] {
     );
 }
 
-/**
- * Detect brand/app-name tokens repeated across 3+ DFD components
- * (e.g. "mediportal" appearing in 3+ components). Treating these as
- * non-distinctive prevents unrelated components from sharing false matches.
- */
 function findSharedPrefixTokens(components: DfdComponent[]): Set<string> {
   if (components.length < 3) return new Set();
   const docFreq = new Map<string, number>();
@@ -108,14 +102,12 @@ function findSharedPrefixTokens(components: DfdComponent[]): Set<string> {
   return shared;
 }
 
-/** Validate and deduplicate raw threat IDs against an optional set of known IDs. */
 export function sanitizeThreatIds(
   raw: unknown,
   validIds?: ReadonlySet<string>
 ): string[] {
   if (!Array.isArray(raw)) return [];
 
-  // Map canonical numeric threat IDs (e.g. "T8" -> "T008") when validIds is supplied
   let numericLookup: Map<string, string> | null = null;
   if (validIds && validIds.size > 0) {
     numericLookup = new Map<string, string>();
@@ -135,7 +127,6 @@ export function sanitizeThreatIds(
     const rawUpper = item.trim().toUpperCase();
     if (!rawUpper) continue;
 
-    // Normalize common variants like "T-001", "T_001", or "T8" -> "T008"
     const compact = rawUpper.replace(/^(T)[-_](\d{1,4})$/, "$1$2");
     let candidate = compact;
     if (validIds) {
@@ -163,7 +154,6 @@ export function sanitizeThreatIds(
   return out;
 }
 
-/** Sort threat IDs by highest risk first, then numerically/alphabetically. */
 export function sortThreatIds(
   ids: string[],
   threatById: Map<string, Threat>
@@ -204,21 +194,6 @@ function splitCompositeSegments(raw: string): string[] {
     .filter(Boolean);
 }
 
-/**
- * Score how accurately a single DFD component matches a single target
- * component phrase (either the full `threat.component` or one segment of a
- * composite `threat.component`).
- *
- * Scoring tiers (strictly ordered so exact/component-field matches always
- * beat fuzzy fallbacks and unrelated components score 0):
- *   100     Exact normalized match against target component phrase
- *   92      Exact distinctive-core match (ignoring shared brand prefix)
- *   78-88   Strong multi-word containment (weighted by coverage >= 45%)
- *   42-76   Distinctive token overlap (Jaccard/recall) against target phrase
- *   32-38   Exact component name mention inside threat title/description
- *   20-26   Semantic role-group / Data Store / External Entity fallback
- *   0       No reliable match
- */
 function scoreComponentAgainstTarget(
   componentName: string,
   componentType: DfdComponent["type"],
@@ -231,15 +206,12 @@ function scoreComponentAgainstTarget(
   const normTarget = normalizeLabel(targetPhraseRaw);
   if (!normComp) return 0;
 
-  // Strip shared brand/prefix tokens for clean distinctive matching
   const compDistinct = new Set(tokenize(componentName, sharedTokens));
   const compAllTokens = new Set(tokenize(componentName));
 
   if (normTarget) {
-    // Tier 1: Exact normalized match
     if (normTarget === normComp) return 100;
 
-    // Tier 2: Distinctive-core exact match or high-coverage containment
     const compCore = Array.from(compDistinct).join(" ");
     const targetDistinct = tokenize(normTarget, sharedTokens);
     const targetCore = targetDistinct.join(" ");
@@ -259,7 +231,6 @@ function scoreComponentAgainstTarget(
       }
     }
 
-    // Tier 3: Distinctive token overlap strictly against target component phrase
     const targetDistinctSet = new Set(targetDistinct);
     if (compDistinct.size > 0 && targetDistinctSet.size > 0) {
       let overlap = 0;
@@ -277,7 +248,6 @@ function scoreComponentAgainstTarget(
     }
   }
 
-  // Tier 4: Exact component name mentioned verbatim in the threat title/description
   if (compDistinct.size >= 2) {
     const normTitle = normalizeLabel(threatTitle);
     const normDesc = normalizeLabel(threatDescription);
@@ -294,7 +264,6 @@ function scoreComponentAgainstTarget(
     }
   }
 
-  // Tier 5: Semantic role-group fallback strictly comparing componentName vs targetPhrase
   if (normTarget) {
     let roleHits = 0;
     for (const groupRe of ROLE_SYNONYM_GROUPS) {
@@ -306,7 +275,6 @@ function scoreComponentAgainstTarget(
       return 22 + Math.min(2, roleHits) * 2;
     }
 
-    // Data Store alias fallback strictly against targetPhrase
     if (componentType === "Data Store") {
       const storeHint = /\b(db|database|sql|postgres|mysql|mongo|store|storage|redis|cache|bucket|s3|vault|secret|vector)\b/i;
       if (storeHint.test(normTarget) && storeHint.test(normComp)) {
@@ -314,7 +282,6 @@ function scoreComponentAgainstTarget(
       }
     }
 
-    // External Entity actor fallback strictly for External Entity nodes
     if (
       componentType === "External Entity" &&
       EXTERNAL_ACTOR_RE.test(normComp) &&
@@ -327,21 +294,6 @@ function scoreComponentAgainstTarget(
   return 0;
 }
 
-/**
- * Reconciles LLM-provided `threatIds` and deterministically links threats from
- * the STRIDE Threat Model onto the exact matching DFD component(s).
- *
- * Accuracy guarantees:
- * - Rejects hallucinated or invalid threat IDs not present in `threats`.
- * - Audits LLM-assigned `threatIds` and drops misplaced tags when a threat
- *   clearly belongs to a different component (no wrong-component leakage).
- * - Ignores shared app-name prefixes (e.g. "MediPortal ...") during matching
- *   so distinct components never collide on the application name.
- * - Evaluates each segment of a composite `threat.component` (e.g. "A / B")
- *   independently so each segment binds to its exact component without
- *   bleeding onto a third unrelated node.
- * - Sorts threat IDs by highest severity first.
- */
 export function reconcileDfdComponentThreats(
   components: DfdComponent[],
   threats?: Threat[]
@@ -364,7 +316,6 @@ export function reconcileDfdComponentThreats(
 
   const sharedTokens = findSharedPrefixTokens(components);
 
-  // Collect sanitized LLM-proposed component assignments per threat
   const llmAssignedIndices = new Map<string, number[]>();
   components.forEach((c, idx) => {
     for (const id of sanitizeThreatIds(c.threatIds, validIds)) {
@@ -382,7 +333,6 @@ export function reconcileDfdComponentThreats(
     const targetPhrases = segments.length > 0 ? segments : [compField];
     const isComposite = targetPhrases.length > 1;
 
-    // Score every component against each target segment independently
     const segmentScores = targetPhrases.map((phrase) =>
       components.map((c) =>
         scoreComponentAgainstTarget(
@@ -396,7 +346,6 @@ export function reconcileDfdComponentThreats(
       )
     );
 
-    // Best deterministic winner(s) per segment
     const segmentWinners = new Set<number>();
     const bestScorePerComp = components.map((_, idx) =>
       Math.max(0, ...segmentScores.map((s) => s[idx] ?? 0))
@@ -409,7 +358,6 @@ export function reconcileDfdComponentThreats(
         .sort((a, b) => b.score - a.score);
       if (ranked.length === 0) continue;
       segmentWinners.add(ranked[0].idx);
-      // Include an exact-score tie at >= 92 (e.g. duplicated component label)
       if (ranked[1] && ranked[1].score >= 92 && ranked[1].score === ranked[0].score) {
         segmentWinners.add(ranked[1].idx);
       }
@@ -418,8 +366,6 @@ export function reconcileDfdComponentThreats(
     const overallTopScore = Math.max(0, ...bestScorePerComp);
     const llmIdxs = llmAssignedIndices.get(id) ?? [];
 
-    // 1. Validate LLM-assigned links: keep only links that are genuinely relevant
-    //    and do not contradict a much stronger deterministic component match.
     const verifiedLlmIdxs: number[] = [];
     for (const idx of llmIdxs) {
       const s = bestScorePerComp[idx] ?? 0;
@@ -433,8 +379,6 @@ export function reconcileDfdComponentThreats(
           verifiedLlmIdxs.push(idx);
         }
       } else {
-        // No lexical match at all (e.g. DFD completely renamed a component):
-        // trust at most the first LLM assignment if the LLM explicitly linked it
         if (verifiedLlmIdxs.length === 0) {
           verifiedLlmIdxs.push(idx);
         }
@@ -445,7 +389,6 @@ export function reconcileDfdComponentThreats(
       for (const idx of verifiedLlmIdxs) {
         sets[idx].add(id);
       }
-      // Guarantee every deterministic segment winner with strong/exact match is linked
       for (const idx of segmentWinners) {
         if ((bestScorePerComp[idx] ?? 0) >= (isComposite ? 42 : 92)) {
           sets[idx].add(id);
@@ -454,7 +397,6 @@ export function reconcileDfdComponentThreats(
       continue;
     }
 
-    // 2. Deterministic attachment when LLM didn't link (or misplaced) the threat
     for (const idx of segmentWinners) {
       sets[idx].add(id);
     }

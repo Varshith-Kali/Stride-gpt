@@ -1,9 +1,8 @@
 <div align="center">
 
+# Threat Lens
 
-# STRIDE GPT
-
-### AI-Powered Threat Modeling Studio
+### AI-Powered Threat Modeling Tool
 
 **STRIDE | OWASP LLM Top 10 | MITRE ATT&CK | Data Flow Diagrams | Safety Metrics**
 
@@ -19,7 +18,7 @@
 <br />
 
 > **Enterprise-grade threat modeling at the speed of AI.**  
-> Bring your OpenAI API key. Describe your application. Upload your architecture diagram.  
+> Bring your OpenAI API key. Describe your application. Upload your architecture diagram or PDF document.  
 > Get a complete, analyst-quality threat model in seconds -- nothing stored on the server.
 
 <br />
@@ -30,9 +29,9 @@
 
 <div align="center">
 
-<img src="public/screenshot.png" alt="STRIDE GPT -- Analysis Workspace" width="100%" style="border-radius:12px;border:1px solid #e5e7eb;" />
+<img src="public/screenshot.png" alt="Threat Lens -- Analysis Workspace" width="100%" style="border-radius:12px;border:1px solid #e5e7eb;" />
 
-*Analysis Workspace -- describe your system, upload an architecture diagram, and generate a complete threat model in seconds.*
+*Analysis Workspace -- describe your system, upload an architecture diagram or PDF specification, and generate a complete threat model in seconds.*
 
 </div>
 
@@ -55,21 +54,21 @@
 
 ## Overview
 
-STRIDE GPT is an open-source, browser-based security analysis studio built for security architects, AppSec engineers, and development teams. It converts application descriptions and architecture diagrams into complete, structured threat models using OpenAI's reasoning models.
+Threat Lens is an open-source, browser-based security analysis studio built for security architects, AppSec engineers, and development teams. It converts application descriptions and reference diagrams (images and PDFs) into complete, structured threat models using OpenAI's reasoning models.
 
 **Key design principles:**
 
-- **Zero server-side persistence** -- API keys never touch a database or log file
+- **Zero server-side persistence** -- API keys and uploaded files never touch a database or log file
 - **Session-only API key** -- cleared on browser close or page refresh; never written to `localStorage`
 - **Server-side LLM calls only** -- the browser never contacts OpenAI directly
-- **Input-to-output sanitization** -- every field validated, clamped, and stripped before reaching the LLM or the browser
-- **Production-hardened** -- HSTS, CSP with nonce, COOP/COEP/CORP headers, no `unsafe-eval`
+- **Input-to-output sanitization** -- every field validated, magic-byte checked, clamped, and stripped before reaching the LLM or the browser
+- **Production-hardened** -- HSTS, strict Mermaid rendering, formula-injection protection on exports, no `unsafe-eval`
 
 ---
 
 ## Feature Set
 
-###  STRIDE Threat Model *(Core)*
+### STRIDE Threat Model *(Core)*
 
 Generates a structured, analyst-quality threat model covering all six STRIDE categories:
 
@@ -89,7 +88,7 @@ Each threat entry includes:
 - OWASP LLM Top 10 and ASI Top 10 mappings for AI/Agentic applications
 - Executive summary, architecture notes, and detected patterns
 
-**Reference diagram support:** Upload PNG / JPEG / WebP architecture, data flow, or sequence diagrams. The Application Description is always Priority 1 (centering around any explicit recommendations or suggestions provided there, or general description points otherwise); attached diagrams serve as supplementary architectural context without bloating the threat model with unrelated components.
+**Reference diagram & PDF support:** Upload PNG, JPEG, WebP, or PDF files containing architecture diagrams, data flow diagrams, or sequence diagrams. The Application Description is always Priority 1 (centering around any explicit recommendations or suggestions provided there, or general description points otherwise); attached images and PDF documents serve as supplementary architectural context without bloating the threat model with unrelated components.
 
 ---
 
@@ -105,7 +104,7 @@ Architecture-aware, component-specific countermeasures for every identified thre
 
 ### Data Flow Diagram (DFD)
 
-Auto-generated Level-1 DFD derived from the application description, identified threat-model components, and any attached reference diagrams:
+Auto-generated Level-1 DFD derived from the application description, identified threat-model components, and any attached reference images or PDFs:
 - Components typed using Yourdon/DeMarco conventions: **External Entity** (rectangle) | **Process** (rounded stadium) | **Data Store** (cylinder)
 - Trust zones: `External` (Untrusted) | `DMZ` (Perimeter) | `Internal` (Core services) | `Secure` (Data stores / secrets)
 - Interactive clickable threat tags (e.g. `T001`, `T008`) on diagram nodes and component cards that jump directly to the Threat Model tab
@@ -121,9 +120,9 @@ The most analytically rigorous section -- evaluates whether your **current secur
 
 | Verdict | Meaning |
 |---------|---------|
-|  **SAFE** | Controls fully and demonstrably mitigate this threat. Defence-in-depth exists. Coverage is unambiguous. |
-|  **PARTIALLY SAFE** | Controls exist but leave meaningful gaps, attack surface remains, or only one layer covers a multi-layer threat. |
-|  **UNSAFE** | No controls listed, controls are irrelevant to this specific threat, or controls are clearly insufficient. |
+| **SAFE** | Controls fully and demonstrably mitigate this threat. Defence-in-depth exists. Coverage is unambiguous. |
+| **PARTIALLY SAFE** | Controls exist but leave meaningful gaps, attack surface remains, or only one layer covers a multi-layer threat. |
+| **UNSAFE** | No controls listed, controls are irrelevant to this specific threat, or controls are clearly insufficient. |
 
 **Evaluation criteria (strictly enforced):**
 1. Judged against the specific STRIDE category, attack vector, and MITRE ATT&CK technique
@@ -138,7 +137,7 @@ Each threat card shows: verdict badge, 3-5 sentence reasoning citing the specifi
 
 ---
 
-###  Recommendations *(Prioritized Action Plan)*
+### Recommendations *(Prioritized Action Plan)*
 
 Consolidates threats and analyst context into a prioritized remediation roadmap:
 - Groups related threats where logical
@@ -156,19 +155,19 @@ Consolidates threats and analyst context into a prioritized remediation roadmap:
 |                                                                 |
 |  React 19 + Next.js 16 App Router                               |
 |  +----------------------------------------------------------+  |
-|  |  Threat Model Studio                                       |  |
+|  |  Threat Lens Studio                                       |  |
 |  |  4 tabs: Threat Model | Mitigations | Data Flow |          |  |
 |  |          Safety Metrics                                   |  |
 |  |                                                           |  |
 |  |  API key: in-memory only (React state)                    |  |
 |  |  Cleared on: browser close / page refresh / New Analysis |  |
 |  +--------------+-------------------------------------------+  |
-|                 |  POST /api/* (JSON + optional base64 images)  |
+|                 |  POST /api/* (JSON + optional base64 files)   |
 +-----------------+-----------------------------------------------+
                   |
 +-----------------v-----------------------------------------------+
 |                   Next.js Edge Proxy (proxy.ts)                 |
-|   Per-request CSP nonce | Security headers on every response    |
+|   Per-request trace ID | Security headers on every response     |
 +-----------------+-----------------------------------------------+
                   |
 +-----------------v-----------------------------------------------+
@@ -177,14 +176,14 @@ Consolidates threats and analyst context into a prioritized remediation roadmap:
 |  +---------------------------------------------------------+   |
 |  |  readJsonRequest()                                        |   |
 |  |  - Content-Type guard (415 if not application/json)      |   |
-|  |  - Body size limit: 20 MB (images included)              |   |
+|  |  - Body size limit: 20 MB (images and PDFs included)     |   |
 |  |  - JSON parse with error boundary                        |   |
 |  +--------------+------------------------------------------+   |
 |                 |                                               |
 |  +--------------v------------------------------------------+   |
 |  |  Input Validation (validation.ts)                         |   |
 |  |  - validateThreatModelInput() -- appType/auth allowlists  |   |
-|  |  - validateImages() -- MIME type, size, count guards      |   |
+|  |  - validateImages() -- MIME, magic-byte, size, count      |   |
 |  |  - validateCurrentControls() -- sanitize posture input    |   |
 |  |  - sanitizeThreats() -- strip injection, clamp lengths    |   |
 |  +--------------+------------------------------------------+   |
@@ -192,6 +191,8 @@ Consolidates threats and analyst context into a prioritized remediation roadmap:
 |  +--------------v------------------------------------------+   |
 |  |  stride-engine.ts                                         |   |
 |  |  - callLLM() -> POST /v1/responses (OpenAI Responses API) |   |
+|  |  - Multimodal input_image (PNG/JPEG/WebP) + input_file    |   |
+|  |    (PDF documents with diagrams)                          |   |
 |  |  - 120s timeout + AbortController                        |   |
 |  |  - text.format: json_object enforced                     |   |
 |  |  - Typed LlmError (geo-block/invalid-key/rate-limit/...)   |   |
@@ -216,12 +217,11 @@ Consolidates threats and analyst context into a prioritized remediation roadmap:
 | Control | Implementation |
 |---------|---------------|
 | **API key handling** | In-memory React state only. Never written to `localStorage`, `sessionStorage`, cookies, or any server. Cleared on browser close, page refresh, or "New Analysis". |
-| **Server-side LLM calls** | The browser never contacts `api.openai.com` directly. All calls are server-side API routes. `api.openai.com` is removed from CSP `connect-src`. |
-| **Content-Security-Policy** | Per-request cryptographic nonce (16-byte random, base64). `unsafe-eval` removed. `unsafe-inline` present as legacy fallback only -- modern browsers use the nonce. |
-| **Cross-Origin isolation** | `Cross-Origin-Opener-Policy: same-origin` | `Cross-Origin-Embedder-Policy: require-corp` | `Cross-Origin-Resource-Policy: same-origin` (Spectre / side-channel mitigation) |
-| **HTTP security headers** | HSTS (1 year + preload) | `X-Frame-Options: DENY` | `X-Content-Type-Options: nosniff` | `Referrer-Policy: strict-origin-when-cross-origin` | `Permissions-Policy` (camera/mic/geo disabled) |
-| **Input validation** | Content-Type guard (415) | 20 MB body limit | JSON parse boundary | appType/auth method allowlists | image MIME/size/count guards | control-character stripping |
-| **Output sanitization** | Field-length clamping on every LLM output field | XSS pattern stripping | STRIDE/risk value allowlisting | threat title normalization for cross-tab correlation |
+| **Server-side LLM calls** | The browser never contacts `api.openai.com` directly. All calls are server-side API routes. |
+| **HTTP security headers** | HSTS (1 year + preload) | `X-Content-Type-Options: nosniff` | `Referrer-Policy: strict-origin-when-cross-origin` | `Permissions-Policy` (camera/mic/geo disabled) |
+| **File & PDF upload security** | Allowlist (`image/png`, `image/jpeg`, `image/webp`, `application/pdf`), client + server magic-byte signature verification (`%PDF-`, PNG, JPEG, WebP headers), 4 MB per-file cap, max 5 files, sanitized filenames, static PDF badge preview (never executed in an `<embed>` or `<iframe>`), zero server storage. |
+| **Input validation** | Content-Type guard (415) | 20 MB body limit | JSON parse boundary | appType/auth method allowlists | control-character stripping |
+| **Output sanitization** | Field-length clamping on every LLM output field | XSS pattern stripping | STRIDE/risk value allowlisting | spreadsheet formula-injection neutralization on CSV and Excel exports |
 | **Error handling** | `requestId = crypto.randomUUID()` on every error response. `LlmError` messages are user-facing guidance only. All other exceptions return `"Internal server error"` -- no stack traces, file paths, or internal state reach the client. |
 | **JSON enforcement** | `text: { format: { type: "json_object" } }` sent with every LLM call (Responses API). Model cannot return markdown fences or prose. |
 | **XSS in diagrams** | Mermaid `securityLevel: "strict"` | `htmlLabels: false` | pre-render source sanitizer strips dangerous patterns before rendering |
@@ -241,14 +241,9 @@ Consolidates threats and analyst context into a prioritized remediation roadmap:
 ### Installation
 
 ```bash
-# Clone the repository
-git clone https://github.com/Varshith-Kali/Stride-gpt.git
-cd Stride-gpt/stride-gpt
-
-# Install dependencies
+git clone https://github.com/Varshith-Kali/threat-lens.git
+cd threat-lens
 npm install
-
-# Start the development server
 npm run dev
 ```
 
@@ -256,7 +251,7 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ### Configuration
 
-1. Click **Configure API** in the top navigation bar
+1. Click **Configure LLM** in the top navigation bar
 2. Paste your **OpenAI API key** (`sk-...`)
 3. The key is stored in React component state only -- it is never persisted anywhere
 4. Your key is cleared automatically when you close the browser or refresh the page
@@ -272,8 +267,8 @@ No `.env` files, no environment variables, no server-side configuration required
 2. Write or paste the application description
    +-- Architecture, components, data flows, integrations, trust boundaries
 
-3. (Optional) Upload architecture diagram(s)
-   +-- PNG / JPEG / WebP -- the model analyses the diagram as ground truth
+3. (Optional) Upload architecture diagram(s) or PDF document(s)
+   +-- PNG / JPEG / WebP / PDF -- analysed as supplementary architectural context
 
 4. Generate Threat Model
    +-- Review STRIDE threats, attack vectors, MITRE mappings
@@ -345,7 +340,7 @@ The Excel workbook is generated entirely in-browser using a custom OOXML/ZIP wri
 
 ## Supported Model
 
-STRIDE GPT uses a single, best-in-class reasoning model:
+Threat Lens uses a single, best-in-class reasoning model:
 
 | Model | Provider | Notes |
 |-------|----------|-------|
@@ -360,38 +355,38 @@ GPT-5.5 is a reasoning model -- it performs internal chain-of-thought before gen
 ## Project Structure
 
 ```
-stride-gpt/
+threat-lens/
 +-- src/
 |   +-- app/
-|   |   +-- api/                    # Next.js API routes (server-side)
-|   |   |   +-- threat-model/       # STRIDE generation (SSE)
-|   |   |   +-- mitigations/        # Countermeasures + checklist
-|   |   |   +-- dfd/                # Data Flow Diagram
-|   |   |   +-- safety-metrics/     # Posture evaluation
-|   |   |   +-- recommendations/    # Prioritized actions
-|   |   |   +-- test-connection/    # API key validation
-|   |   +-- layout.tsx              # Root layout
-|   |   +-- page.tsx                # Landing page
-|   |   +-- icon.tsx                # Favicon (shield monogram)
-|   |   +-- globals.css             # Design system tokens
+|   |   +-- api/
+|   |   |   +-- threat-model/
+|   |   |   +-- mitigations/
+|   |   |   +-- dfd/
+|   |   |   +-- safety-metrics/
+|   |   |   +-- recommendations/
+|   |   |   +-- test-connection/
+|   |   +-- layout.tsx
+|   |   +-- page.tsx
+|   |   +-- icon.tsx
+|   |   +-- globals.css
 |   +-- components/
-|   |   +-- threat-model-studio.tsx # Main application UI (4 tabs)
-|   |   +-- api-config-dialog.tsx   # API key configuration
-|   |   +-- mermaid-renderer.tsx    # Secure Mermaid rendering + threat tags + SVG export
-|   |   +-- brand-mark.tsx          # Logo component
+|   |   +-- threat-model-studio.tsx
+|   |   +-- api-config-dialog.tsx
+|   |   +-- mermaid-renderer.tsx
+|   |   +-- brand-mark.tsx
 |   +-- lib/
-|   |   +-- stride-engine.ts        # LLM calls, prompts, types
-|   |   +-- dfd-helpers.ts          # DFD threat-ID sanitization & component matching
-|   |   +-- api-utils.ts            # Shared route utilities
-|   |   +-- export-utils.ts         # Excel/JSON/Markdown/CSV export engine
-|   |   +-- validation.ts           # Input sanitization
-|   |   +-- llm-config.ts           # LLM config types + validation
-|   |   +-- utils.ts                # Shared utilities
+|   |   +-- stride-engine.ts
+|   |   +-- dfd-helpers.ts
+|   |   +-- api-utils.ts
+|   |   +-- export-utils.ts
+|   |   +-- validation.ts
+|   |   +-- llm-config.ts
+|   |   +-- utils.ts
 |   +-- hooks/
-|   |   +-- use-llm-config.ts       # API key state (in-memory only)
-|   |   +-- use-image-upload.ts     # Session-only diagram upload state
-|   +-- proxy.ts                    # Edge proxy -- per-request trace ID
-+-- next.config.ts                  # Security headers (HSTS, COOP, COEP, CORP, CSP)
+|   |   +-- use-llm-config.ts
+|   |   +-- use-image-upload.ts
+|   +-- proxy.ts
++-- next.config.ts
 +-- package.json
 +-- README.md
 ```
@@ -400,7 +395,7 @@ stride-gpt/
 
 ## License
 
-MIT (c) 2025-2026 STRIDE GPT
+MIT (c) 2025-2026 Threat Lens
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the following conditions: the above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 

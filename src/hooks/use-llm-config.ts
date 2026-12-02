@@ -3,46 +3,51 @@
 import { useCallback, useEffect, useState } from "react";
 import { type LlmConfig, type Provider, DEFAULT_MODEL } from "@/lib/llm-config";
 
-/**
- * SECURITY -- Session-memory-only API key storage.
- *
- * The user's OpenAI API key is held EXCLUSIVELY in module-level memory.
- * It is NEVER written to:
- *   - localStorage / sessionStorage / IndexedDB / cookies
- *   - Any server-side store or session
- *   - Any log, console, or network telemetry
- *
- * The key lives only for the duration of the browser tab. Closing the tab
- * or refreshing the page clears it completely. This is intentional -- it is
- * the most secure design for a tool handling third-party credentials without
- * a backend auth layer.
- *
- * In transit: the key travels only within the encrypted HTTPS request body
- * of each generation call. It is never sent as a URL parameter or header
- * from the client side.
- */
-
-// Module-level config store -- cleared on page unload automatically (heap memory).
 let _sessionConfig: LlmConfig | null = null;
+let _envConfigured = false;
+let _envFetchPromise: Promise<void> | null = null;
 const _listeners = new Set<() => void>();
 
 function notifyAll() {
   for (const l of _listeners) l();
 }
 
+function fetchEnvConfigStatus() {
+  if (typeof window === "undefined") return;
+  if (_envFetchPromise) return;
+  _envFetchPromise = fetch("/api/config-status", {
+    method: "GET",
+    cache: "no-store",
+  })
+    .then(async (res) => {
+      if (!res.ok) return;
+      const data = (await res.json()) as { envConfigured?: unknown };
+      const next = data?.envConfigured === true;
+      if (_envConfigured !== next) {
+        _envConfigured = next;
+        notifyAll();
+      }
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      _envFetchPromise = null;
+    });
+}
+
 export function useLLMConfig() {
   const [, forceRender] = useState(0);
 
-  // Register this component as a listener on mount, unregister on unmount.
   useEffect(() => {
     const listener = () => forceRender((n) => n + 1);
     _listeners.add(listener);
+    fetchEnvConfigStatus();
     return () => {
       _listeners.delete(listener);
     };
   }, []);
 
   const config = _sessionConfig;
+  const envConfigured = _envConfigured;
 
   const save = useCallback(
     (provider: Provider, apiKey: string, model?: string) => {
@@ -60,5 +65,5 @@ export function useLLMConfig() {
     notifyAll();
   }, []);
 
-  return { config, save, clear };
+  return { config, envConfigured, save, clear };
 }

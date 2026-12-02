@@ -1,23 +1,74 @@
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { validateConfig, LlmConfig } from "@/lib/llm-config";
+import { DEFAULT_MODEL, validateConfig, LlmConfig } from "@/lib/llm-config";
 import { LlmError } from "@/lib/stride-engine";
 
-/** Max request body size -- raised to 20 MB to allow base64-encoded image payloads.
- *  Image validation (count, size, MIME) happens inside the route handler. */
-const MAX_BODY_BYTES = 20_971_520; // 20 MB
+function parseEnvFileKey(filePath: string): string | undefined {
+  try {
+    if (!fs.existsSync(filePath)) return undefined;
+    const content = fs.readFileSync(filePath, "utf8");
+    const lines = content.split(/\r?\n/);
+    let found: string | undefined;
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const normalized = line.startsWith("export ")
+        ? line.slice(7).trim()
+        : line;
+      const eqIdx = normalized.indexOf("=");
+      if (eqIdx === -1) continue;
+      const key = normalized.slice(0, eqIdx).trim();
+      if (key !== "OPENAI_API_KEY") continue;
+      let val = normalized.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1).trim();
+      }
+      found = val;
+    }
+    return found;
+  } catch {
+    return undefined;
+  }
+}
 
-// --- In-memory sliding-window rate limiter ------------------------------------
-// 20 API calls per minute per IP. Simple and dependency-free for a single-
-// instance Next.js app. Does not persist across restarts (acceptable -- the
-// goal is abuse prevention, not forensics).
-const RATE_LIMIT_WINDOW_MS   = 60_000; // 1 minute
-const RATE_LIMIT_MAX_REQUESTS = 20;    // per window per IP
+export function getEnvConfig(): LlmConfig | null {
+  const cwd = process.cwd();
+  const localFileKey = parseEnvFileKey(path.join(cwd, ".env.local"));
+  const envFileKey = parseEnvFileKey(path.join(cwd, ".env"));
+  const rawKey =
+    (localFileKey !== undefined && localFileKey.length > 0
+      ? localFileKey
+      : undefined) ??
+    (envFileKey !== undefined && envFileKey.length > 0
+      ? envFileKey
+      : undefined) ??
+    process.env.OPENAI_API_KEY;
 
-interface RateWindow { timestamps: number[] }
+  if (typeof rawKey !== "string" || rawKey.trim().length === 0) {
+    return null;
+  }
+
+  return validateConfig({
+    provider: "openai",
+    apiKey: rawKey,
+    model: DEFAULT_MODEL.openai,
+  });
+}
+
+const MAX_BODY_BYTES = 20_971_520;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const MAX_RATE_STORE_ENTRIES = 10_000;
+
+interface RateWindow {
+  timestamps: number[];
+}
 const rateStore = new Map<string, RateWindow>();
 
-// Periodic cleanup -- remove windows that haven't been touched in > 10 min.
-// Prevents unbounded memory growth in long-running deployments.
 const cleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [ip, w] of rateStore) {
@@ -28,22 +79,16 @@ const cleanupTimer = setInterval(() => {
 }, 10 * 60_000);
 cleanupTimer.unref?.();
 
-/**
- * Check rate limit for the given IP.
- * Returns a 429 NextResponse if the limit is exceeded, or null if OK.
- */
 export function checkRateLimit(req: NextRequest): NextResponse | null {
-  // Best-effort IP extraction -- works for direct clients and behind most
-  // standard reverse proxies. Falls back to "unknown" (still counted).
   const ip =
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
     req.headers.get("x-real-ip") ??
     "unknown";
 
   const now = Date.now();
-  const window = rateStore.get(ip) ?? { timestamps: [] };
+  const existing = rateStore.get(ip);
+  const window = existing ?? { timestamps: [] };
 
-  // Evict timestamps outside the current window
   window.timestamps = window.timestamps.filter(
     (t) => now - t < RATE_LIMIT_WINDOW_MS
   );
@@ -66,30 +111,80 @@ export function checkRateLimit(req: NextRequest): NextResponse | null {
     );
   }
 
+  if (!existing && rateStore.size >= MAX_RATE_STORE_ENTRIES) {
+    const oldestKey = rateStore.keys().next().value;
+    if (oldestKey !== undefined) {
+      rateStore.delete(oldestKey);
+    }
+  }
+
   window.timestamps.push(now);
   rateStore.set(ip, window);
-  return null; // OK -- not rate limited
+  return null;
 }
 
-// -----------------------------------------------------------------------------
+async function readBodyWithLimit(
+  req: NextRequest,
+  maxBytes: number
+): Promise<{ ok: true; text: string } | { ok: false; tooLarge: boolean }> {
+  const contentLengthRaw = req.headers.get("content-length");
+  if (contentLengthRaw !== null) {
+    const declared = Number(contentLengthRaw);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false, tooLarge: true };
+    }
+  }
 
-/**
- * Safely parse a JSON request body with size and content-type guards.
- * Returns `{ ok: false, error }` on any failure, or `{ ok: true, data, config }`
- * where `config` is the validated LlmConfig (null if not present).
- *
- * Usage:
- *   const parsed = await readJsonRequest(req);
- *   if (!parsed.ok) return parsed.error;
- *   const { data, config } = parsed;
- */
+  if (!req.body) {
+    try {
+      const text = await req.text();
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        return { ok: false, tooLarge: true };
+      }
+      return { ok: true, text };
+    } catch {
+      return { ok: false, tooLarge: false };
+    }
+  }
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, tooLarge: false };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return { ok: true, text: new TextDecoder().decode(combined) };
+}
+
 export async function readJsonRequest<T = unknown>(
   req: NextRequest
 ): Promise<
   | { ok: true; data: T; config: LlmConfig | null }
   | { ok: false; error: NextResponse }
 > {
-  // Content-Type check -- reject non-JSON to prevent content sniffing.
   const ct = req.headers.get("content-type") ?? "";
   if (!ct.toLowerCase().includes("application/json")) {
     return {
@@ -101,11 +196,17 @@ export async function readJsonRequest<T = unknown>(
     };
   }
 
-  // Read body as text and enforce size limit.
-  let bodyText: string;
-  try {
-    bodyText = await req.text();
-  } catch {
+  const bodyResult = await readBodyWithLimit(req, MAX_BODY_BYTES);
+  if (!bodyResult.ok) {
+    if (bodyResult.tooLarge) {
+      return {
+        ok: false,
+        error: NextResponse.json(
+          { error: "Request body too large (max 20 MB)." },
+          { status: 413 }
+        ),
+      };
+    }
     return {
       ok: false,
       error: NextResponse.json(
@@ -115,20 +216,9 @@ export async function readJsonRequest<T = unknown>(
     };
   }
 
-  if (bodyText.length > MAX_BODY_BYTES) {
-    return {
-      ok: false,
-      error: NextResponse.json(
-        { error: "Request body too large (max 20 MB)." },
-        { status: 413 }
-      ),
-    };
-  }
-
-  // Parse JSON.
   let data: unknown;
   try {
-    data = JSON.parse(bodyText);
+    data = JSON.parse(bodyResult.text);
   } catch {
     return {
       ok: false,
@@ -139,20 +229,17 @@ export async function readJsonRequest<T = unknown>(
     };
   }
 
-  // Validate the LLM config if present.
-  const config = validateConfig(
-    data !== null && typeof data === "object" ? (data as Record<string, unknown>).config : undefined
-  );
-  // Note: config may legitimately be null if not provided; routes that need
-  // a config should check `if (!config) return error`.
+  const config =
+    getEnvConfig() ??
+    validateConfig(
+      data !== null && typeof data === "object"
+        ? (data as Record<string, unknown>).config
+        : undefined
+    );
 
   return { ok: true, data: data as T, config };
 }
 
-/**
- * Standard error response for a missing or invalid LLM config.
- * 401 -- the request lacks valid credentials/configuration.
- */
 export function configRequiredError(): NextResponse {
   return NextResponse.json(
     {
@@ -163,33 +250,19 @@ export function configRequiredError(): NextResponse {
   );
 }
 
-
-/**
- * Wrap a handler with structured error handling.
- *
- * SECURITY: Never expose raw exception messages or stack traces to the client.
- *
- * - LlmError: deliberately user-facing (geo-block, invalid-key, rate-limit,
- *   timeout, provider). These are safe to surface because they contain only
- *   provider guidance, not server internals.
- * - All other errors: return a generic "Internal server error" message.
- *   The full error is logged server-side for debugging.
- * - requestId: a random UUID per error response. Lets users report issues
- *   precisely without exposing stack traces or file paths.
- */
 export function handleError(e: unknown): NextResponse {
   const requestId = crypto.randomUUID();
-  console.error(`[api] error [${requestId}]:`, e);
+  const safeDetail =
+    e instanceof Error ? `${e.name}: ${e.message}` : "Unknown error";
+  console.error(`[api] error [${requestId}]: ${safeDetail}`);
 
   if (e instanceof LlmError) {
-    // LlmError messages are intentionally user-facing.
     return NextResponse.json(
       { error: e.message, requestId },
       { status: 502 }
     );
   }
 
-  // Never leak internal error messages, file paths, or stack traces.
   return NextResponse.json(
     { error: "Internal server error. Please try again.", requestId },
     { status: 500 }

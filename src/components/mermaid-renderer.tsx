@@ -4,10 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import mermaid from "mermaid";
 import { ZoomIn, ZoomOut, RotateCcw, Download, X, ArrowUpRight } from "lucide-react";
 
-// SECURITY: Use "strict" security level to prevent XSS via LLM-generated
-// diagram labels. "loose" allows arbitrary HTML in node labels -- a jailbroken
-// LLM could inject <script> tags through the diagram source.
-// htmlLabels is disabled for the same reason.
 mermaid.initialize({
   startOnLoad: false,
   theme: "neutral",
@@ -29,10 +25,8 @@ mermaid.initialize({
     rankSpacing: 115,
     wrappingWidth: 190,
     useMaxWidth: true,
-    // SECURITY: htmlLabels disabled -- prevents LLM-injected HTML in node labels.
     htmlLabels: false,
   },
-  // SECURITY: strict mode -- mermaid sanitizes all label content.
   securityLevel: "strict",
 });
 
@@ -71,10 +65,6 @@ function normalizeNodeText(s: string): string {
     .trim();
 }
 
-/**
- * Index all Mermaid flowchart node `<g>` elements by logical node ID (e.g. `N0`).
- * Mermaid v11 sets `id="${diagramId}-flowchart-${nodeId}-${counter}"` and omits `data-id`.
- */
 function indexMermaidNodes(svgEl: SVGSVGElement): {
   byId: Map<string, SVGGElement>;
   byLabel: Map<string, SVGGElement>;
@@ -107,12 +97,6 @@ function indexMermaidNodes(svgEl: SVGSVGElement): {
   return { byId, byLabel };
 }
 
-/**
- * Bounded post-render de-overlap pass for Mermaid `g.edgeLabel` elements.
- * When multiple flows fan out from a hub node, Dagre can place adjacent edge
- * labels slightly overlapping each other. This gently nudges colliding labels
- * apart vertically while keeping each label anchored near its edge.
- */
 function deoverlapEdgeLabels(svgEl: SVGSVGElement): void {
   const labelNodes = Array.from(svgEl.querySelectorAll("g.edgeLabel")).filter(
     (el): el is SVGGElement => el instanceof SVGGElement
@@ -147,7 +131,6 @@ function deoverlapEdgeLabels(svgEl: SVGSVGElement): void {
     }
     if (!bbox || bbox.width <= 1 || bbox.height <= 1) continue;
 
-    // Soften edge label halo rects slightly so labels remain crisp over lines
     const bgRect = el.querySelector("rect");
     if (bgRect) {
       bgRect.setAttribute("rx", "4");
@@ -186,7 +169,6 @@ function deoverlapEdgeLabels(svgEl: SVGSVGElement): void {
         const needed = a.y + a.h + PAD_Y - b.y;
         if (needed <= 0) continue;
 
-        // Split adjustment symmetrically when possible so labels stay close to their edges
         const pushDown = Math.min(needed * 0.65, Math.max(0, b.origTy + MAX_SHIFT - b.ty));
         const pushUp = Math.min(needed - pushDown, Math.max(0, a.ty - (a.origTy - MAX_SHIFT)));
 
@@ -215,34 +197,96 @@ function deoverlapEdgeLabels(svgEl: SVGSVGElement): void {
   }
 }
 
-/**
- * Strip dangerous patterns from mermaid source before rendering.
- *
- * SECURITY: Pre-sanitizer for LLM-generated diagram source.
- * Mermaid's strict mode handles most cases, but we add defense-in-depth
- * by removing known injection vectors before the string reaches mermaid.
- */
 function sanitizeMermaidSource(source: string): string {
   return source
-    // Remove script tags and javascript: URIs
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/javascript\s*:/gi, "")
-    // Remove iframe / object / embed
     .replace(/<(iframe|object|embed|form|input|link)[^>]*>/gi, "")
-    // Remove event handlers like onclick=, onerror=, onload=
     .replace(/\bon\w+\s*=/gi, "")
-    // Remove dangerous data: URI schemes without stripping legitimate "Data: ..." labels
     .replace(/\bdata\s*:\s*(?:text|application|image|audio|video|font)\b/gi, "")
-    // Normalize line endings
     .replace(/\r\n/g, "\n")
     .trim();
 }
 
-/**
- * Renders a Mermaid source string as SVG. Re-renders when `source` changes.
- * Optionally overlays neat, clickable SVG threat pills on matching nodes.
- * Falls back to a <pre> with the source if rendering fails.
- */
+const DISALLOWED_SVG_TAGS = new Set([
+  "script",
+  "foreignobject",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "form",
+  "input",
+  "button",
+  "link",
+  "meta",
+  "base",
+]);
+
+function isUnsafeSvgUrl(value: string): boolean {
+  const normalized = value.replace(/[\x00-\x20]+/g, "").toLowerCase();
+  if (!normalized || normalized.startsWith("#")) return false;
+  return (
+    normalized.startsWith("javascript:") ||
+    normalized.startsWith("vbscript:") ||
+    normalized.startsWith("data:") ||
+    normalized.startsWith("http:") ||
+    normalized.startsWith("https:") ||
+    normalized.startsWith("//")
+  );
+}
+
+function parseAndSanitizeSvg(rawSvg: string): SVGSVGElement | null {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(rawSvg, "image/svg+xml");
+  if (doc.querySelector("parsererror")) return null;
+  const root = doc.documentElement;
+  if (!root || root.tagName.toLowerCase() !== "svg") return null;
+
+  const walk = (node: Element) => {
+    const children = Array.from(node.children);
+    for (const child of children) {
+      const tag = child.tagName.toLowerCase();
+      if (DISALLOWED_SVG_TAGS.has(tag)) {
+        child.remove();
+        continue;
+      }
+      if (tag === "style" && child.textContent) {
+        child.textContent = child.textContent
+          .replace(/@import\b[^;]*;?/gi, "")
+          .replace(/expression\s*\([^)]*\)/gi, "")
+          .replace(/url\s*\(\s*["']?\s*(?:javascript|data|http|https):[^)]*\)/gi, "");
+      }
+      walk(child);
+    }
+
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value;
+      if (name.startsWith("on")) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (
+        (name === "href" || name === "xlink:href" || name === "src" || name === "action") &&
+        isUnsafeSvgUrl(val)
+      ) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (
+        name === "style" &&
+        /(?:javascript:|expression\s*\(|@import|url\s*\(\s*["']?\s*(?:javascript|data|http|https):)/i.test(val)
+      ) {
+        node.removeAttribute(attr.name);
+      }
+    }
+  };
+
+  walk(root);
+  return root as unknown as SVGSVGElement;
+}
+
 export function MermaidRenderer({
   source,
   className = "",
@@ -285,9 +329,6 @@ export function MermaidRenderer({
   useEffect(() => {
     let cancelled = false;
 
-    // These setState calls are intentional initialization inside useEffect --
-    // we need to reset state synchronously before the async render starts.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRendering(true);
     setError(null);
     setZoom(1);
@@ -308,9 +349,6 @@ export function MermaidRenderer({
       })
       .catch(() => {
         if (!cancelled) {
-          // SECURITY: Never surface internal mermaid parser error messages --
-          // they can contain file paths or internal parser state. Show a
-          // generic message instead.
           setError(
             "Diagram syntax error -- the AI may have generated an invalid diagram. The source is shown below."
           );
@@ -323,10 +361,6 @@ export function MermaidRenderer({
     };
   }, [source]);
 
-  // Mount the Mermaid SVG imperatively (never via dangerouslySetInnerHTML) and
-  // attach clickable SVG threat pills directly onto rendered nodes. Keeping SVG
-  // DOM ownership out of React's reconciler guarantees hover/zoom/tooltip
-  // re-renders can never reset innerHTML and wipe out threat pills or listeners.
   useEffect(() => {
     if (rendering || error || !svg) return;
     const container = containerRef.current;
@@ -335,7 +369,12 @@ export function MermaidRenderer({
     const needsMount =
       mountedSvgRef.current !== svg || !container.querySelector("svg");
     if (needsMount) {
-      container.innerHTML = svg;
+      const sanitizedSvg = parseAndSanitizeSvg(svg);
+      if (!sanitizedSvg) {
+        container.replaceChildren();
+        return;
+      }
+      container.replaceChildren(document.importNode(sanitizedSvg, true));
       mountedSvgRef.current = svg;
     }
 
@@ -345,11 +384,9 @@ export function MermaidRenderer({
     if (needsMount) {
       const initialVb = svgEl.getAttribute("viewBox") ?? "";
       svgEl.dataset.baseViewBox = initialVb;
-      // Prevent adjacent edge labels from overlapping on dense hub nodes
       deoverlapEdgeLabels(svgEl);
     }
 
-    // Clean up any previous tag overlay layers before rebuilding
     svgEl.querySelectorAll('[data-mmd-tag-layer="true"]').forEach((el) => el.remove());
 
     const cleanups: Array<() => void> = [];
@@ -386,7 +423,6 @@ export function MermaidRenderer({
       }
       if (!bbox || bbox.width <= 0 || bbox.height <= 0) continue;
 
-      // Keep each node clean & uncluttered: show at most 3 pills (2 tags + +N overflow)
       type PillSpec =
         | { kind: "tag"; tag: DiagramTagItem; label: string; colors: { fill: string; hover: string } }
         | { kind: "overflow"; count: number; label: string; colors: { fill: string; hover: string } };
@@ -543,7 +579,6 @@ export function MermaidRenderer({
       nodeEl.appendChild(layer);
     }
 
-    // Pad viewBox slightly from the original base viewBox if overlay pills extend past diagram bounds
     try {
       const fullBox = svgEl.getBBox();
       const rawVb = svgEl.dataset.baseViewBox || svgEl.getAttribute("viewBox");
@@ -559,7 +594,7 @@ export function MermaidRenderer({
         }
       }
     } catch {
-      // Ignore getBBox errors when SVG is temporarily hidden
+      void 0;
     }
 
     return () => {
@@ -580,15 +615,17 @@ export function MermaidRenderer({
     const svgEl = containerRef.current?.querySelector("svg");
     const serialized = svgEl
       ? new XMLSerializer().serializeToString(svgEl)
-      : svg;
+      : "";
     if (!serialized) return;
+    const safeName =
+      downloadFilename.replace(/[/\\:*?"<>|\x00-\x1F]+/g, "_").trim() || "diagram.svg";
     const blob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = downloadFilename;
+    a.download = safeName;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   if (rendering) {
@@ -671,7 +708,6 @@ export function MermaidRenderer({
         </div>
       )}
 
-      {/* Expanded component threats bar when clicking "+N" overflow pill */}
       {expandedNode && (
         <div className="mb-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -725,7 +761,6 @@ export function MermaidRenderer({
         />
       </div>
 
-      {/* Floating tooltip for hovered SVG threat pill */}
       {hoveredInfo && (
         <div
           style={{

@@ -1,10 +1,3 @@
-/**
- * STRIDE GPT -- Threat modeling engine.
- * Calls the OpenAI Responses API (POST /v1/responses) using the user-provided
- * API key. The key is passed server-side only -- never stored or logged.
- *
- * All functions in this module run server-side only (Next.js API routes).
- */
 import type { LlmConfig } from "@/lib/llm-config";
 import { sanitizeThreats, sanitizeText, clamp, LIMITS } from "@/lib/validation";
 import {
@@ -13,17 +6,9 @@ import {
   sanitizeThreatIds,
 } from "@/lib/dfd-helpers";
 
-/**
- * A session-only image supplied by the user (architecture diagram etc.).
- * Held in React state client-side; sent as base64 data-URLs in the request
- * body -- never persisted to any storage layer.
- */
 export interface LlmImage {
-  /** MIME type -- one of the server-side ALLOWED_IMAGE_TYPES. */
-  mimeType: "image/png" | "image/jpeg" | "image/webp";
-  /** Full data-URL: "data:image/png;base64,..." */
+  mimeType: "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
   dataUrl: string;
-  /** Original filename for display only. Never sent to the LLM. */
   name: string;
 }
 
@@ -45,10 +30,7 @@ export type AuthMethod =
   | "SAML"
   | "SSO"
   | "API keys"
-  | "JWT"
-  | "Biometric"
-  | "Certificate-based";
-
+  | "JWT";
 
 export interface ThreatModelInput {
   appName: string;
@@ -121,17 +103,11 @@ export interface DfdResult {
   narrative: string;
 }
 
-/** A single prioritized recommendation produced by generateRecommendations. */
 export interface Recommendation {
-  /** Threat IDs this recommendation addresses (e.g. ["T001", "T003"]). */
   threatIds: string[];
-  /** One-sentence imperative action. */
   action: string;
-  /** 3-5 concrete implementation steps. */
   steps: string[];
-  /** Implementation effort relative estimate. */
   effort: "Low" | "Medium" | "High";
-  /** Expected risk reduction summary. */
   riskReduction: string;
 }
 
@@ -140,48 +116,28 @@ export interface RecommendationResult {
   executiveSummary: string;
 }
 
-/**
- * Safety evaluation for a single threat, assessed against the user-provided
- * existing controls. Verdict is one of three states:
- *   SAFE           -- controls fully address the threat
- *   PARTIALLY_SAFE -- controls partially address the threat; gaps remain
- *   UNSAFE         -- controls are absent, insufficient, or bypassed
- */
 export type SafetyVerdict = "SAFE" | "PARTIALLY_SAFE" | "UNSAFE";
 
 export interface SafetyMetric {
-  /** Threat ID (e.g. "T001") */
   threatId: string;
-  /** Verbatim threat title from the threat model */
   threat: string;
-  /** Evaluation verdict */
   verdict: SafetyVerdict;
-  /**
-   * 2-4 sentence reasoning explaining why the controls are sufficient,
-   * insufficient, or absent. Grounded in the STRIDE category and MITRE ATT&CK
-   * context. Actionable where possible.
-   */
   reasoning: string;
-  /**
-   * 1-3 specific gaps or improvements the architect should address.
-   * Empty array when verdict is SAFE.
-   */
   gaps: string[];
 }
 
 export interface SafetyMetricsResult {
   metrics: SafetyMetric[];
-  /** One-paragraph executive-level summary of the overall security posture. */
   overallPosture: string;
 }
 
 const SYSTEM_PROMPT = [
-  "You are STRIDE GPT, a principal security architect and threat modeling authority.",
+  "You are Threat Lens, a principal security architect and threat modeling authority.",
   "Specializations: STRIDE, OWASP LLM Top 10, OWASP Agentic AI / ASI Top 10, MITRE ATT&CK Enterprise, MITRE ATLAS for ML/AI.",
   "SOURCE PRIORITY & SCOPING RULES (strictly enforced):",
   "  1. Priority 1 - Recommendations / Suggestions in Application Description: If the Application Description includes explicit recommendations, suggestions, security review notes, or targeted change/integration items, center the threat modeling around those exact recommendations/suggestions and the components, APIs, and data flows they affect.",
   "  2. Priority 2 - Application Description Points: If no explicit recommendations or suggestions are provided, treat all points, components, integrations, and workflows in the Application Description as the primary authoritative scope.",
-  "  3. Priority 3 - Attached Diagrams (Architecture, DFD, Sequence) as Supplementary Context: Use attached diagrams as additional architectural context and reasoning support (exact component names, protocols, sequence interactions, auth handshakes, trust boundaries, direct upstream/downstream dependencies). NEVER bloat or dilute the threat model with threats for unrelated components from a larger enterprise diagram when the Application Description focuses on a specific integration, feature, or subsystem.",
+  "  3. Priority 3 - Attached Files (Images & PDF Documents containing Architecture, DFD, or Sequence Diagrams) as Supplementary Context: Users may attach PNG/JPEG/WebP diagram images and/or single- or multi-page PDF documents containing embedded architecture diagrams, data flow diagrams, sequence diagrams, tables, or security specifications. When a PDF or image is attached, inspect both visual diagram graphics (boxes, arrows, swimlanes, trust boundary lines, sequence call arrows) and any accompanying labels, legends, callouts, or specification text across all pages as supplementary architectural context (exact component names, protocols, sequence interactions, auth handshakes, trust boundaries, direct upstream/downstream dependencies). NEVER bloat or dilute the threat model with threats for unrelated components from a larger enterprise diagram or multi-page PDF when the Application Description focuses on a specific integration, feature, or subsystem.",
   "OUTPUT RULES (strictly enforced):",
   "  1. Return ONLY valid JSON matching the schema requested. No prose, no markdown fences, no commentary.",
   "  2. MITRE ATT&CK IDs must be real published techniques (e.g. T1078, T1190). Never invent IDs.",
@@ -190,34 +146,38 @@ const SYSTEM_PROMPT = [
   "  5. Do not repeat threats -- each entry must be distinct in vector, component, or impact.",
 ].join("\n");
 
-/**
- * Shared scoping and priority instructions for threat model generation so
- * streaming and non-streaming paths remain completely synchronized.
- */
-function buildThreatModelPriorityBlock(hasImages: boolean, imageCount: number): string {
+function summarizeAttachments(images?: LlmImage[]): string {
+  if (!images || images.length === 0) return "";
+  const pdfCount = images.filter((i) => i.mimeType === "application/pdf").length;
+  const imgCount = images.length - pdfCount;
+  const parts: string[] = [];
+  if (imgCount > 0) parts.push(`${imgCount} diagram image(s)`);
+  if (pdfCount > 0) parts.push(`${pdfCount} PDF document(s)`);
+  return parts.join(" and ");
+}
+
+function buildThreatModelPriorityBlock(images?: LlmImage[]): string {
+  const hasAttachments = Boolean(images && images.length > 0);
+  const summary = summarizeAttachments(images);
   return (
     `\n\nINPUT PRIORITY & SCOPING INSTRUCTIONS (follow in strict order):` +
     `\n  1. FIRST check DESCRIPTION for explicit recommendations, suggestions, security review comments, or targeted focus items.` +
     `\n     - If recommendations or suggestions are present, build the threat model specifically around those recommendations/suggestions and the directly interacting components, APIs, and data flows.` +
     `\n  2. SECOND, if no explicit recommendations or suggestions are present, derive the full threat modeling scope from the points, integrations, features, and components stated in DESCRIPTION.` +
-    (hasImages
-      ? `\n  3. ATTACHED DIAGRAMS -- SUPPLEMENTARY CONTEXT (${imageCount} diagram(s) attached: architecture diagram, DFD, or sequence diagram):` +
-        `\n     - Use the attached diagram(s) as extra context and deeper technical reasoning for the in-scope areas identified in DESCRIPTION (exact component names, call sequences, protocols, trust boundaries, auth/token touchpoints, and directly connected data stores or services).` +
-        `\n     - Do NOT generate threats for unrelated or out-of-scope components visible in a broader architecture diagram if DESCRIPTION scopes the review to a specific subsystem, feature, or API integration.`
+    (hasAttachments
+      ? `\n  3. ATTACHED DIAGRAMS & PDF DOCUMENTS -- SUPPLEMENTARY CONTEXT (${summary} attached: architecture diagram, DFD, sequence diagram, or architectural PDF):` +
+        `\n     - Inspect all attached diagram images and PDF pages (including embedded vector/raster diagrams, swimlanes, arrows, trust boundaries, legends, and annotations) as extra context and deeper technical reasoning for the in-scope areas identified in DESCRIPTION (exact component names, call sequences, protocols, trust boundaries, auth/token touchpoints, and directly connected data stores or services).` +
+        `\n     - Do NOT generate threats for unrelated or out-of-scope components visible in a broader architecture diagram or multi-page PDF if DESCRIPTION scopes the review to a specific subsystem, feature, or API integration.`
       : "")
   );
 }
 
-/**
- * Compact key=value context block. ~30% fewer tokens than prose format
- * with zero information loss. Faster TTFT on reasoning models.
- */
 function buildContextString(input: ThreatModelInput): string {
   const flags = [
-    input.internetFacing    ? "internet-facing"      : "internal-only",
-    input.sensitiveData     ? "processes-PII/secrets" : "non-sensitive-data",
-    input.usesCloud         ? "cloud-hosted"          : "on-premise",
-    input.hasMultipleTenants ? "multi-tenant"         : "single-tenant",
+    input.internetFacing ? "internet-facing" : "internal-only",
+    input.sensitiveData ? "processes-PII/secrets" : "non-sensitive-data",
+    input.usesCloud ? "cloud-hosted" : "on-premise",
+    input.hasMultipleTenants ? "multi-tenant" : "single-tenant",
   ].join(", ");
   return (
     `APP_NAME=${input.appName || "(unnamed)"}` +
@@ -228,22 +188,11 @@ function buildContextString(input: ThreatModelInput): string {
   );
 }
 
-/**
- * Parse loose LLM JSON output, stripping code fences and extracting the
- * first valid {...} or [...] block. Returns the parsed value cast to a
- * loose record type, or null on failure.
- *
- * Typed as `Record<string, unknown>` (rather than `any`) so callers get
- * IntelliSense on property access and cannot silently pass the result to
- * typed functions without explicit narrowing.
- */
 function parseJsonLoose(text: string): Record<string, any> | null {
-  // Strip code fences and leading/trailing whitespace
   const cleaned = text.replace(/```json\s*/gi, "").replace(/```\s*$/g, "").trim();
   const start = cleaned.search(/[{[]/);
   if (start === -1) return null;
 
-  // -- Attempt 1: find a balanced JSON block and parse it cleanly ------------
   const openChar = cleaned[start];
   const closeChar = openChar === "{" ? "}" : "]";
   let depth = 0, end = -1, inStr = false, esc = false;
@@ -253,14 +202,12 @@ function parseJsonLoose(text: string): Record<string, any> | null {
     else { if (ch === '"') inStr = true; else if (ch === openChar) depth++; else if (ch === closeChar) { depth--; if (depth === 0) { end = i; break; } } }
   }
   if (end !== -1) {
-    try { return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, any>; } catch { /* fall through */ }
+    try { return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, any>; } catch {}
   }
 
-  // -- Attempt 2: JSON is truncated (hit max_output_tokens mid-stream) --------
-  // Walk the string to build a repair suffix of closing brackets/braces.
   const stack: string[] = [];
   let repairInStr = false, repairEsc = false;
-  let lastSafeCommaPos = -1; // position of last ',' at depth 1 (last complete sibling)
+  let lastSafeCommaPos = -1;
   let repairDepth = 0;
   for (let i = start; i < cleaned.length; i++) {
     const ch = cleaned[i];
@@ -276,14 +223,12 @@ function parseJsonLoose(text: string): Record<string, any> | null {
     }
   }
 
-  // Try A: close current string if mid-string, then close all open containers
   {
     const suffix = (repairInStr ? '"' : "") + stack.reverse().join("");
-    try { return JSON.parse(cleaned.slice(start) + suffix) as Record<string, any>; } catch { /* ignore */ }
-    stack.reverse(); // restore order for Try B
+    try { return JSON.parse(cleaned.slice(start) + suffix) as Record<string, any>; } catch {}
+    stack.reverse();
   }
 
-  // Try B: truncate at last complete sibling (drop the incomplete last item)
   if (lastSafeCommaPos > start) {
     const partial = cleaned.slice(start, lastSafeCommaPos);
     const stack2: string[] = [];
@@ -292,43 +237,25 @@ function parseJsonLoose(text: string): Record<string, any> | null {
       if (s2) { if (e2) e2 = false; else if (ch === "\\") e2 = true; else if (ch === '"') s2 = false; }
       else { if (ch === '"') s2 = true; else if (ch === "{" || ch === "[") stack2.push(ch === "{" ? "}" : "]"); else if ((ch === "}" || ch === "]") && stack2.length) stack2.pop(); }
     }
-    try { return JSON.parse(partial + stack2.reverse().join("")) as Record<string, any>; } catch { /* ignore */ }
+    try { return JSON.parse(partial + stack2.reverse().join("")) as Record<string, any>; } catch {}
   }
 
   return null;
 }
 
-/**
- * Normalize an LLM-returned threat label back to the closest canonical threat
- * title from the original input list.
- *
- * WHY: LLMs often paraphrase threat titles when generating mitigations
- * (e.g. "Malicious Prompt Injection" vs "Prompt Injection Attack").
- *
- * STRATEGY (3-tier, fast and dependency-free):
- * 1. Exact lowercase match  -- handles the common case
- * 2. Substring containment  -- handles "Prompt Injection" in "Malicious Prompt Injection"
- * 3. Word-overlap scoring   -- handles rephrased titles with shared key words
- *    (only counts words >= 4 chars to skip stop-words like "the", "and", "via")
- *
- * Falls back to the original raw string if no match scores > 0.
- */
 function closestThreatTitle(
   raw: string,
-  canonicalTitles: Map<string, string>  // lowercase -> original
+  canonicalTitles: Map<string, string>
 ): string {
   const key = raw.toLowerCase().trim();
 
-  // Tier 1: exact match
   const exact = canonicalTitles.get(key);
   if (exact) return exact;
 
-  // Tier 2: substring containment (either direction)
   for (const [k, v] of canonicalTitles) {
     if (key.includes(k) || k.includes(key)) return v;
   }
 
-  // Tier 3: word-overlap scoring (skip stop-words shorter than 4 chars)
   const rawWords = new Set(key.split(/\W+/).filter((w) => w.length >= 4));
   let bestTitle = raw;
   let bestScore = 0;
@@ -343,10 +270,6 @@ function closestThreatTitle(
   return bestScore > 0 ? bestTitle : raw;
 }
 
-/**
- * Standardized error thrown by all LLM calls. Carries a `kind` so the UI
- * can render appropriate guidance (geo-block vs. invalid key vs. timeout).
- */
 export class LlmError extends Error {
   kind:
     | "geo-block"
@@ -368,21 +291,11 @@ export class LlmError extends Error {
   }
 }
 
-/**
- * Request timeout -- 120 s matches the Next.js route `maxDuration = 120`.
- * GPT-5.5 is a reasoning model: TTFT is higher but structured JSON output
- * completes quickly once reasoning finishes. Align to the route cap.
- */
 const LLM_TIMEOUT_MS = 120_000;
 
-/**
- * Fetch with a timeout via AbortController. Rejects with an LlmError of kind
- * "timeout" if the provider doesn't respond within LLM_TIMEOUT_MS.
- */
 async function fetchWithTimeout(
   url: string,
-  // eslint-disable-next-line no-undef -- RequestInit is a valid TypeScript DOM global
-  init: RequestInit,
+  init: NonNullable<Parameters<typeof fetch>[1]>,
   timeoutMs = LLM_TIMEOUT_MS
 ): Promise<Response> {
   const controller = new AbortController();
@@ -398,20 +311,26 @@ async function fetchWithTimeout(
     }
     throw new LlmError(
       "network",
-      `Network error reaching provider: ${e instanceof Error ? e.message : "unknown"}`
+      "Network error reaching provider. Check your network connection and try again."
     );
-
   } finally {
     clearTimeout(timer);
   }
 }
 
-/**
- * Classify an OpenAI HTTP error response into a typed LlmError.
- * Reference: https://platform.openai.com/docs/guides/error-codes
- */
+function extractSafeProviderMessage(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } };
+    if (typeof parsed?.error?.message === "string") {
+      return clamp(sanitizeText(parsed.error.message), 180);
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 function classifyOpenAIError(status: number, body: string): LlmError {
-  // 401 -- invalid or expired API key
   if (status === 401) {
     return new LlmError(
       "invalid-key",
@@ -419,7 +338,6 @@ function classifyOpenAIError(status: number, body: string): LlmError {
       status
     );
   }
-  // 403 -- org-level restriction or key scope issue
   if (status === 403) {
     return new LlmError(
       "invalid-key",
@@ -427,7 +345,6 @@ function classifyOpenAIError(status: number, body: string): LlmError {
       status
     );
   }
-  // 429 -- rate limit or quota; parse Retry-After if present
   if (status === 429) {
     const retryAfterMatch = body.match(/retry.after["\s:]+([\d.]+)/i);
     const retryHint = retryAfterMatch
@@ -439,7 +356,6 @@ function classifyOpenAIError(status: number, body: string): LlmError {
       status
     );
   }
-  // 400 -- bad request (malformed body, model not found, content filter)
   if (status === 400) {
     if (body.includes("content_filter") || body.includes("content filter")) {
       return new LlmError(
@@ -448,13 +364,13 @@ function classifyOpenAIError(status: number, body: string): LlmError {
         status
       );
     }
+    const detail = extractSafeProviderMessage(body);
     return new LlmError(
       "provider",
-      `OpenAI rejected the request (400): ${body.slice(0, 200) || "bad request"}`,
+      `OpenAI rejected the request (400): ${detail || "bad request"}`,
       status
     );
   }
-  // 5xx -- server-side OpenAI error
   if (status >= 500) {
     return new LlmError(
       "provider",
@@ -462,65 +378,31 @@ function classifyOpenAIError(status: number, body: string): LlmError {
       status
     );
   }
+  const detail = extractSafeProviderMessage(body);
   return new LlmError(
     "provider",
-    `OpenAI API error ${status}: ${body.slice(0, 200) || "unknown error"}`,
+    `OpenAI API error ${status}: ${detail || "upstream error"}`,
     status
   );
 }
 
-/**
- * Call the OpenAI Responses API.
- *
- * Endpoint: POST https://api.openai.com/v1/responses
- * Auth:     Authorization: Bearer <apiKey>
- * Docs:     https://platform.openai.com/docs/api-reference/responses
- *
- * IMPORTANT: The Responses API does NOT support role:"system" inside the
- * `input` array. The system instruction must go in the top-level
- * `instructions` field. The `input` array contains only user/assistant turns.
- *
- * Response shape:
- *   output[0].content[0].text  -- standard output_text item
- *   output[0].content          -- plain string (some model variants)
- *   output[0].text             -- direct text field (some internal models)
- *
- * Security:
- * - API key travels only in the encrypted Authorization header of this
- *   server-side fetch. It is never logged, cached, or returned to the client.
- * - The request body is validated and sanitized upstream before reaching here.
- */
-/**
- * A single content part for a multimodal LLM message.
- * Matches the OpenAI Responses API input_text / input_image shapes.
- */
-// --- Per-operation token budgets ----------------------------------------------
-// Sized so that well-formed output never gets truncated.
-//   Threat model: 12-15 threats x ~350 chars each + metadata ~ 6,500 chars ~ 5,000 tokens
-//   Mitigations:  1 per threat x ~200 chars ~ 3,500 chars at 15 threats
-//   DFD:          20 components + 35 flows + narrative ~ 3,000 chars
-//   Safety:       1 verdict per threat with reasoning ~ 4,000 chars
-//   Recommendations: grouped actions ~ 3,000 chars
-
 const MAX_TOKENS = {
-  // Right-sized for GPT-5.5: lower cap = less reasoning budget consumed.
-  THREAT_MODEL:    16384,  // reasoning + 12-15 detailed threats output
-  MITIGATIONS:     12288,  // reasoning + 1 mitigation per threat
-  DFD:             16384,  // reasoning for graph structure + 20 components + 35 flows
-  SAFETY:          16384,  // reasoning overhead + full verdict per threat with citations
-  RECOMMENDATIONS:  8192,  // reasoning + grouped actions
+  THREAT_MODEL: 16384,
+  MITIGATIONS: 12288,
+  DFD: 16384,
+  SAFETY: 16384,
+  RECOMMENDATIONS: 8192,
 } as const;
+
 type ContentPart =
   | { type: "input_text"; text: string }
-  | { type: "input_image"; image_url: string };
+  | { type: "input_image"; image_url: string }
+  | { type: "input_file"; filename: string; file_data: string };
 
 type LlmMessage =
   | { role: "user" | "assistant"; content: string }
   | { role: "user"; content: ContentPart[] };
 
-/**
- * Build a multimodal user message.
- */
 function buildUserMessage(
   text: string,
   images?: LlmImage[]
@@ -530,10 +412,20 @@ function buildUserMessage(
   }
   const parts: ContentPart[] = [
     { type: "input_text", text },
-    ...images.map((img): ContentPart => ({
-      type: "input_image",
-      image_url: img.dataUrl,
-    })),
+    ...images.map((img): ContentPart =>
+      img.mimeType === "application/pdf"
+        ? {
+            type: "input_file",
+            filename: img.name.toLowerCase().endsWith(".pdf")
+              ? img.name
+              : `${img.name}.pdf`,
+            file_data: img.dataUrl,
+          }
+        : {
+            type: "input_image",
+            image_url: img.dataUrl,
+          }
+    ),
   ];
   return { role: "user", content: parts };
 }
@@ -541,8 +433,7 @@ function buildUserMessage(
 async function callLLM(
   config: LlmConfig,
   messages: LlmMessage[],
-  maxOutputTokens: number = 4096,
-
+  maxOutputTokens: number = 4096
 ): Promise<string> {
   let res: Response;
   try {
@@ -560,7 +451,6 @@ async function callLLM(
           input: messages,
           text: { format: { type: "json_object" } },
           max_output_tokens: maxOutputTokens,
-          // store:false skips server-side conversation persistence (faster + better privacy).
           store: false,
         }),
       }
@@ -569,7 +459,7 @@ async function callLLM(
     if (e instanceof LlmError) throw e;
     throw new LlmError(
       "network",
-      `Failed to reach OpenAI: ${(e as Error).message}`
+      "Failed to reach OpenAI. Check your network connection and try again."
     );
   }
 
@@ -580,88 +470,51 @@ async function callLLM(
 
   const data = await res.json().catch(() => null) as Record<string, unknown> | null;
 
-  // --- Extract text from all known Responses API output shapes ---
-  //
-  // GPT-5.5 is a reasoning model and returns MULTIPLE output items:
-  //   output[0] = { type: "reasoning", content: [] }   <- empty, skip this
-  //   output[1] = { type: "message",   content: [{type:"output_text", text:"..."}] }
-  //
-  // Standard models return a single output item:
-  //   output[0] = { type: "message", content: [{type:"output_text", text:"..."}] }
-  //
-  // We must iterate ALL output items and find the first "message" type with content.
-
   const outputArr = Array.isArray(data?.output)
     ? (data.output as Record<string, unknown>[])
     : [];
 
   for (const outputItem of outputArr) {
-    // Skip reasoning/thinking items -- they have empty content
     if (outputItem.type === "reasoning") continue;
 
-    // Shape 1 (standard): content is an array of items with .text
     if (Array.isArray(outputItem.content)) {
       const contentArr = outputItem.content as Record<string, unknown>[];
       for (const item of contentArr) {
         if (typeof item.text === "string" && item.text.length > 0) return item.text;
         if (typeof item.transcript === "string" && item.transcript.length > 0) return item.transcript;
       }
-      // Check for content filter refusal
       for (const item of contentArr) {
         if (item.refusal) {
-          throw new LlmError("provider", `OpenAI refused to generate a response: ${String(item.refusal)}`);
+          throw new LlmError(
+            "provider",
+            `OpenAI refused to generate a response: ${clamp(sanitizeText(String(item.refusal)), 200)}`
+          );
         }
       }
     }
 
-    // Shape 2: content is a plain string
     if (typeof outputItem.content === "string" && outputItem.content.length > 0) {
       return outputItem.content;
     }
 
-    // Shape 3: some models return .text directly on the output item
     if (typeof outputItem.text === "string" && outputItem.text.length > 0) {
       return outputItem.text;
     }
   }
 
-  // Shape 4: top-level text field (non-standard but seen in some proxies)
   if (data && typeof (data as Record<string, unknown>).text === "string") {
     const t = (data as Record<string, unknown>).text as string;
     if (t.length > 0) return t;
   }
 
-  // Log full structure for server-side debugging only -- never reaches client
-  console.error("[callLLM] Could not extract text. Full response:", JSON.stringify(data)?.slice(0, 2000));
+  console.error("[callLLM] Could not extract text from provider response. Top-level keys:", Object.keys(data ?? {}));
   throw new LlmError("provider", "OpenAI returned an empty or unrecognized response.");
-
 }
 
-// --- SSE Streaming ------------------------------------------------------------
-
-/**
- * Stream tokens from OpenAI Responses API via Server-Sent Events.
- *
- * Yields raw text delta strings as they arrive. The caller is responsible
- * for accumulating deltas into a full string and then parsing JSON.
- *
- * WHY STREAMING:
- * - Non-streaming: waits 60-120s for the full JSON response before returning
- *   anything -> connection times out on slow/loaded models.
- * - Streaming: first tokens arrive within 2-5s -> client sees progress,
- *   connection stays alive, 120s window is almost never hit.
- *
- * OpenAI SSE event shape (Responses API):
- *   response.output_text.delta -> { delta: string }
- *   response.output_text.done  -> { text: string }  <- full accumulated text
- *   response.completed         -> stream is done
- *   error                      -> { message: string }
- */
 async function* callLLMStream(
   config: LlmConfig,
   messages: LlmMessage[],
-  maxOutputTokens: number = 4096,
-
+  maxOutputTokens: number = 4096
 ): AsyncGenerator<{ kind: "delta" | "done"; text: string }, void, unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
@@ -680,7 +533,6 @@ async function* callLLMStream(
         input: messages,
         max_output_tokens: maxOutputTokens,
         stream: true,
-        // No reasoning effort param for GPT-5.5 (not an o-series model).
         store: false,
       }),
       signal: controller.signal,
@@ -691,7 +543,10 @@ async function* callLLMStream(
     if (e instanceof Error && e.name === "AbortError") {
       throw new LlmError("timeout", `Request timed out after ${LLM_TIMEOUT_MS / 1000}s. The provider may be overloaded -- try again.`);
     }
-    throw new LlmError("network", `Failed to reach OpenAI: ${e instanceof Error ? e.message : "unknown"}`);
+    throw new LlmError(
+      "network",
+      "Failed to reach OpenAI. Check your network connection and try again."
+    );
   }
 
   if (!res.ok) {
@@ -720,7 +575,7 @@ async function* callLLMStream(
         if (e instanceof Error && e.name === "AbortError") {
           throw new LlmError("timeout", `Stream timed out after ${LLM_TIMEOUT_MS / 1000}s.`);
         }
-        throw new LlmError("network", `Stream read error: ${e instanceof Error ? e.message : "unknown"}`);
+        throw new LlmError("network", "Stream interrupted while reading from provider. Please try again.");
       }
 
       if (chunk.done) {
@@ -735,9 +590,7 @@ async function* callLLMStream(
               } else if (evt["type"] === "response.output_text.delta" && typeof evt["delta"] === "string") {
                 deltaBuffer += evt["delta"] as string;
               }
-            } catch {
-              // Ignore incomplete trailing JSON
-            }
+            } catch {}
           }
         }
         break;
@@ -762,13 +615,14 @@ async function* callLLMStream(
         if (evtType === "response.output_text.delta" && typeof evt["delta"] === "string") {
           const delta = evt["delta"] as string;
           deltaBuffer += delta;
-          // Yield each chunk so the caller can track live progress in the UI.
           yield { kind: "delta" as const, text: delta };
         } else if (evtType === "response.output_text.done" && typeof evt["text"] === "string") {
-          // `done` event carries the complete authoritative output text.
           finalText = evt["text"] as string;
         } else if (evtType === "error") {
-          const msg = (evt["message"] ?? JSON.stringify(evt)) as string;
+          const msg =
+            typeof evt["message"] === "string"
+              ? clamp(sanitizeText(evt["message"]), 180)
+              : "upstream stream failure";
           throw new LlmError("provider", `OpenAI stream error: ${msg}`);
         } else if (evtType === "response.failed") {
           throw new LlmError("provider", "OpenAI response failed during streaming.");
@@ -780,19 +634,9 @@ async function* callLLMStream(
     reader.releaseLock();
   }
 
-  // Prefer authoritative response.output_text.done, fall back to accumulated deltas.
   yield { kind: "done" as const, text: finalText || deltaBuffer };
 }
 
-/**
- * Streaming variant of generateThreatModel.
- * Yields `{ type: "progress", chars: number }` as tokens arrive so the
- * client can show a live counter, then yields `{ type: "done", data }` with
- * the parsed + validated ThreatModelResult.
- *
- * Route returns this as text/event-stream (SSE). Client reads it with
- * a ReadableStream reader.
- */
 export type ThreatModelStreamEvent =
   | { type: "progress"; chars: number }
   | { type: "done"; data: ThreatModelResult }
@@ -807,11 +651,10 @@ export async function* streamGenerateThreatModel(
   const isAi =
     input.appType === "Generative AI application" ||
     input.appType === "Agentic AI application";
-  const hasImages = images && images.length > 0;
 
   const prompt =
     `${context}` +
-    buildThreatModelPriorityBlock(Boolean(hasImages), images?.length ?? 0) +
+    buildThreatModelPriorityBlock(images) +
     `\n\nTASK: Produce a focused, high-signal STRIDE threat model aligned strictly with the prioritized scope above.` +
     (isAi
       ? " Since this is an AI application, also incorporate OWASP LLM Top 10 (LLM01-LLM10) and, for agentic systems, OWASP ASI Top 10 (ASI01-ASI10)."
@@ -842,25 +685,16 @@ export async function* streamGenerateThreatModel(
     `  "detectedPatterns": ["pattern 1", "pattern 2"]\n` +
     `}`;
 
-  // --- Separate progress tracking from parsing ------------------------------
-  // delta chunks   -> progress counter only (shown in UI, NOT used for parsing)
-  // done.text      -> the authoritative JSON string from OpenAI (parsed below)
-  //
-  // CRITICAL: Never concatenate deltas for parsing. The 'done' event text from
-  // response.output_text.done is the single, complete, reliable source.
-  // Concatenating deltas + done.text would double the JSON and break parsing.
   let finalJson = "";
   let charCount = 0;
 
   for await (const chunk of callLLMStream(config, [buildUserMessage(prompt, images)], MAX_TOKENS.THREAT_MODEL)) {
     if (chunk.kind === "delta") {
       charCount += chunk.text.length;
-      // Yield a progress event roughly every 200 chars for the live counter
       if (charCount % 200 < chunk.text.length) {
         yield { type: "progress", chars: charCount };
       }
     } else {
-      // kind === "done" -- this is the complete authoritative output text
       finalJson = chunk.text;
     }
   }
@@ -869,8 +703,7 @@ export async function* streamGenerateThreatModel(
 
   const parsed = parseJsonLoose(finalJson);
   if (!parsed || !Array.isArray(parsed.threats)) {
-    // Log raw output server-side only for debugging -- never sent to client
-    console.error("[streamGenerateThreatModel] parse failed. Output length:", finalJson.length, "Preview:", finalJson.slice(0, 300));
+    console.error("[streamGenerateThreatModel] parse failed. Output length:", finalJson.length);
     yield {
       type: "done",
       data: {
@@ -909,18 +742,18 @@ export async function generateThreatModel(
     input.appType === "Generative AI application" ||
     input.appType === "Agentic AI application";
 
-  const hasImages = images && images.length > 0;
+  const hasImages = Boolean(images && images.length > 0);
 
   const prompt =
     `${context}` +
-    buildThreatModelPriorityBlock(Boolean(hasImages), images?.length ?? 0) +
+    buildThreatModelPriorityBlock(images) +
     `\n\nTASK: Produce a comprehensive, scoped STRIDE threat model aligned strictly with the prioritized scope above.` +
     (isAi
       ? " Since this is an AI application, also incorporate OWASP LLM Top 10 (LLM01-LLM10) and, for agentic systems, OWASP ASI Top 10 (ASI01-ASI10)."
       : "") +
     ` Detect any relevant architectural patterns (e.g., API integration, RAG pipeline, multi-agent system, code execution environment, tool/MCP ecosystem, microservices mesh, event-driven architecture).` +
     `\n\nThreat generation rules:` +
-    `\n  - Every threat MUST reference a specific in-scope component or data flow from DESCRIPTION${hasImages ? " (enriched with exact component/flow context from the attached diagram(s))" : ""}` +
+    `\n  - Every threat MUST reference a specific in-scope component or data flow from DESCRIPTION${hasImages ? " (enriched with exact component/flow context from the attached diagram image(s) or PDF document(s))" : ""}` +
     `\n  - Include the realistic attack vector (not just the category)` +
     `\n  - Risk level must reflect exploitability given the authentication method(s) and deployment context` +
     `\n  - MITRE ATT&CK IDs must be real published techniques -- never invent an ID` +
@@ -977,11 +810,12 @@ export async function generateMitigations(
   const threatSummary = threats
     .map((t) => `- [${t.strideCategory}] ${t.threat}: ${t.description}`)
     .join("\n");
-  const hasImages = images && images.length > 0;
+  const hasImages = Boolean(images && images.length > 0);
+  const attachmentSummary = summarizeAttachments(images);
   const prompt =
     `${context}` +
     (hasImages
-      ? `\n\nATTACHED DIAGRAMS -- SUPPLEMENTARY CONTEXT (${images!.length} attached): Use the attached diagram(s) as additional architectural context so mitigations fit the actual deployment and in-scope components from DESCRIPTION -- not generic advice.`
+      ? `\n\nATTACHED DIAGRAMS & PDF DOCUMENTS -- SUPPLEMENTARY CONTEXT (${attachmentSummary} attached): Inspect the attached diagram image(s) and/or PDF document pages as additional architectural context so mitigations fit the actual deployment and in-scope components from DESCRIPTION -- not generic advice.`
       : "") +
     `\n\nIDENTIFIED THREATS (${threats.length} total):\n${threatSummary}` +
     `\n\nTASK: For each threat above, propose a concrete, implementable mitigation tailored to this specific application and its architecture.` +
@@ -1012,8 +846,6 @@ export async function generateMitigations(
     return { mitigations: [], hardeningChecklist: [] };
   }
 
-  // Build a canonical-title lookup so we can normalise the LLM's threat labels
-  // back to the exact titles used in the threat model (prevents blank Excel cells).
   const canonicalTitles = new Map<string, string>();
   for (const t of threats) {
     canonicalTitles.set(t.threat.toLowerCase().trim(), t.threat);
@@ -1028,19 +860,17 @@ export async function generateMitigations(
           typeof (m as Record<string, unknown>).mitigation === "string"
       )
       .map((m: Record<string, unknown>) => ({
-        // Normalise the LLM's threat label back to the exact canonical title
-        // so the Excel builder's exact-key lookup always finds a match.
-        threat:         closestThreatTitle(
-                          clamp(sanitizeText(m.threat as string), LIMITS.THREAT_TITLE),
-                          canonicalTitles
-                        ),
-        mitigation:     clamp(sanitizeText(m.mitigation as string), 2000),
-        priority:       (["Low", "Medium", "High"] as readonly string[]).includes(m.priority as string)
-                          ? (m.priority as "Low" | "Medium" | "High")
-                          : "Medium",
+        threat: closestThreatTitle(
+          clamp(sanitizeText(m.threat as string), LIMITS.THREAT_TITLE),
+          canonicalTitles
+        ),
+        mitigation: clamp(sanitizeText(m.mitigation as string), 2000),
+        priority: (["Low", "Medium", "High"] as readonly string[]).includes(m.priority as string)
+          ? (m.priority as "Low" | "Medium" | "High")
+          : "Medium",
         owaspReference: typeof m.owaspReference === "string"
-                          ? clamp(sanitizeText(m.owaspReference), 100)
-                          : undefined,
+          ? clamp(sanitizeText(m.owaspReference), 100)
+          : undefined,
       }))
       .slice(0, LIMITS.MAX_MITIGATIONS),
     hardeningChecklist: Array.isArray(parsed.hardeningChecklist)
@@ -1051,7 +881,6 @@ export async function generateMitigations(
       : [],
   };
 }
-
 
 function normalizeDfdComponentType(raw: unknown): DfdComponentType {
   const s = typeof raw === "string" ? raw.toLowerCase().trim() : "";
@@ -1117,7 +946,6 @@ function mergeFlowLabels(a: string, b: string): string {
   const cleanB = cleanDfdLabel(b, 30);
   if (!cleanA) return cleanB || "Data flow";
   if (!cleanB || cleanA.toLowerCase() === cleanB.toLowerCase()) return cleanA;
-  // Prefer a short slash combination if it fits cleanly within 30 chars; otherwise keep the clearer label
   const combined = `${cleanA} / ${cleanB}`;
   if (combined.length <= 30) return combined;
   return cleanA.length <= 28 ? cleanA : cleanDfdLabel(cleanA, 28);
@@ -1131,7 +959,6 @@ function isClientExternalEntity(
   outboundCount: number
 ): boolean {
   if (CLIENT_ENTITY_RE.test(comp.name)) return true;
-  // If an external entity primarily initiates inbound traffic and isn't named as an API/LLM/IdP/CRM/vendor
   const serviceHint = /\b(api|llm|model|provider|idp|identity|crm|webhook|gateway|vendor|smtp|email|sms|broker|ehr|kyc|embedding)\b/i;
   if (serviceHint.test(comp.name)) return false;
   return outboundCount > 0 && inboundCount === 0;
@@ -1144,7 +971,8 @@ export async function generateDfd(
   threats?: Threat[]
 ): Promise<DfdResult> {
   const context = buildContextString(input);
-  const hasImages = images && images.length > 0;
+  const hasImages = Boolean(images && images.length > 0);
+  const attachmentSummary = summarizeAttachments(images);
   const threatEntries = (threats ?? [])
     .map((t) => ({
       id: sanitizeText(t.id || "").trim().toUpperCase(),
@@ -1161,7 +989,7 @@ export async function generateDfd(
     `\n\nDFD SCOPING & SOURCE PRIORITY:` +
     `\n  - Priority 1: Focus the DFD on the in-scope components and flows defined by DESCRIPTION (especially any explicit recommendations, suggestions, or specific subsystem/API integration mentioned there)${threatEntries.length > 0 ? " and the IDENTIFIED THREATS list below" : ""}.` +
     (hasImages
-      ? `\n  - Priority 2 -- ATTACHED DIAGRAMS AS SUPPLEMENTARY CONTEXT (${images!.length} attached: architecture, DFD, or sequence diagram): Use the diagram(s) for accurate component names, trust boundaries, protocols, and direct upstream/downstream touchpoints around the in-scope flows. Do NOT dump unrelated components from a larger enterprise diagram that are outside DESCRIPTION's scope.`
+      ? `\n  - Priority 2 -- ATTACHED DIAGRAMS & PDF DOCUMENTS AS SUPPLEMENTARY CONTEXT (${attachmentSummary} attached: architecture, DFD, sequence diagram, or architectural PDF): Inspect all attached diagram images and PDF pages for accurate component names, trust boundaries, protocols, and direct upstream/downstream touchpoints around the in-scope flows. Do NOT dump unrelated components from a larger enterprise diagram or multi-page PDF that are outside DESCRIPTION's scope.`
       : "") +
     (threatEntries.length > 0
       ? `\n\nIDENTIFIED THREATS & AFFECTED COMPONENTS (EVERY affected component below MUST appear as a clearly named component in the DFD with its matching threat IDs in "threatIds"):\n` +
@@ -1224,7 +1052,6 @@ export async function generateDfd(
     };
   }
 
-  // 1. Normalize and deduplicate components (case-insensitive)
   const rawComponents: DfdComponent[] = [];
   const canonicalNameByKey = new Map<string, string>();
 
@@ -1256,8 +1083,6 @@ export async function generateDfd(
     if (rawComponents.length >= 18) break;
   }
 
-  // 2. Normalize flows and collapse parallel/opposing edges between the same pair
-  //    into a single clean directional or bidirectional flow (prevents Mermaid label overlap).
   const flows: DfdFlow[] = [];
   const flowByPair = new Map<string, DfdFlow>();
 
@@ -1296,7 +1121,6 @@ export async function generateDfd(
     const existing = flowByPair.get(pairKey);
 
     if (existing) {
-      // Collapse reverse/duplicate parallel edge into one clean edge
       if (existing.from.toLowerCase() !== from.toLowerCase() || wantsBidirectional) {
         existing.bidirectional = true;
       }
@@ -1315,10 +1139,8 @@ export async function generateDfd(
     if (flows.length >= 26) break;
   }
 
-  // 3. Deterministically reconcile threat IDs across all components
   const reconciled = reconcileDfdComponentThreats(rawComponents, threats);
 
-  // 4. Prune isolated orphan components (no flows AND no linked threats) so diagrams stay clean
   const connectedKeys = new Set<string>();
   for (const f of flows) {
     connectedKeys.add(f.from.toLowerCase());
@@ -1341,17 +1163,6 @@ export async function generateDfd(
   };
 }
 
-/**
- * Converts normalized DFD component + flow data into a Mermaid flowchart.
- *
- * Shapes follow classic Yourdon/DeMarco DFD conventions:
- *   External Entity : Rectangle        id["Label"]
- *   Process         : Stadium/Rounded  id(["Label"])
- *   Data Store      : Cylinder         id[("Label")]
- *
- * Layout: TB (top-to-bottom) stacked cleanly by architectural tier:
- *   External Clients -> DMZ Perimeter -> Internal Trust Zone -> Secure Data Zone & External APIs
- */
 export function dfdToMermaid(
   components: DfdComponent[],
   flows: DfdFlow[]
@@ -1363,7 +1174,6 @@ export function dfdToMermaid(
   const idMap = new Map<string, string>();
   components.forEach((c, i) => idMap.set(c.name.toLowerCase(), getDfdNodeId(i)));
 
-  // Tally inbound/outbound edges to distinguish Client Actors from External Services cleanly
   const inboundCount = new Map<string, number>();
   const outboundCount = new Map<string, number>();
   for (const f of flows) {
@@ -1439,7 +1249,6 @@ export function dfdToMermaid(
 
   const lines: string[] = ["flowchart TB"];
 
-  // Subgraphs -- one per non-empty architectural zone
   for (const zone of ZONES) {
     if (zone.members.length === 0) continue;
     lines.push(`  subgraph ${zone.key}["${zone.label}"]`);
@@ -1465,7 +1274,6 @@ export function dfdToMermaid(
     lines.push("  end");
   }
 
-  // Collapse any remaining parallel pairs if dfdToMermaid is called directly
   const emittedPairs = new Map<string, { fromId: string; toId: string; label: string; bi: boolean }>();
   const orderedPairs: Array<{ fromId: string; toId: string; label: string; bi: boolean }> = [];
 
@@ -1493,7 +1301,6 @@ export function dfdToMermaid(
     lines.push(`  ${edge.fromId} ${arrow}|"${edge.label}"| ${edge.toId}`);
   }
 
-  // High-contrast node & trust-boundary styles
   lines.push("  classDef entity    fill:#9C1D26,stroke:#6B1219,stroke-width:2px,color:#ffffff,font-weight:bold");
   lines.push("  classDef process   fill:#1e293b,stroke:#0f172a,stroke-width:2px,color:#ffffff,font-weight:bold");
   lines.push("  classDef datastore fill:#0f766e,stroke:#115e59,stroke-width:2px,color:#ffffff,font-weight:bold");
@@ -1515,20 +1322,6 @@ export function dfdToMermaid(
   return lines.join("\n");
 }
 
-/**
- * Generate prioritized security recommendations.
- *
- * TOKEN-OPTIMIZED DESIGN:
- * Instead of re-sending the full original prompt (~1500 tokens), we send a
- * compact structured summary (~300-500 tokens) containing:
- *   1. One-line app summary (type, auth, flags, description excerpt)
- *   2. Each threat as one compact line: ID | STRIDE | Risk | Title
- *   3. Only justification lines where the analyst filled something in
- *   4. Images if provided (same session images as the threat model call)
- *
- * The LLM has all domain knowledge from training; it needs structured signal,
- * not repetition of the full description.
- */
 export async function generateRecommendations(
   config: LlmConfig,
   threats: Threat[],
@@ -1536,12 +1329,11 @@ export async function generateRecommendations(
   appInput: ThreatModelInput,
   images?: LlmImage[]
 ): Promise<RecommendationResult> {
-  // --- Compact app summary (~30 tokens) ---
   const flags = [
-    appInput.internetFacing     ? "internet-facing" : null,
-    appInput.sensitiveData      ? "sensitive-data"  : null,
-    appInput.usesCloud          ? "cloud"           : null,
-    appInput.hasMultipleTenants ? "multi-tenant"    : null,
+    appInput.internetFacing ? "internet-facing" : null,
+    appInput.sensitiveData ? "sensitive-data" : null,
+    appInput.usesCloud ? "cloud" : null,
+    appInput.hasMultipleTenants ? "multi-tenant" : null,
   ].filter(Boolean).join(", ");
 
   const appSummary =
@@ -1550,7 +1342,6 @@ export async function generateRecommendations(
     `Flags: ${flags || "none"} | ` +
     `Desc: ${clamp(sanitizeText(appInput.description), 300)}`;
 
-  // --- Compact threat list: one line per threat, analyst note inline ---
   const threatLines = threats
     .map((t) => {
       const note = justifications[t.id]?.trim();
@@ -1561,11 +1352,12 @@ export async function generateRecommendations(
     .join("\n");
 
   const hasNotes = threats.some((t) => justifications[t.id]?.trim());
+  const attachmentSummary = summarizeAttachments(images);
 
   const prompt =
     `APPLICATION:\n${appSummary}` +
     (images && images.length > 0
-      ? `\nATTACHED DIAGRAMS (SUPPLEMENTARY CONTEXT): ${images.length} diagram(s) attached -- use them as additional context for component-specific recommendations aligned with DESCRIPTION.`
+      ? `\nATTACHED DIAGRAMS & PDF DOCUMENTS (SUPPLEMENTARY CONTEXT): ${attachmentSummary} attached -- inspect them as additional context for component-specific recommendations aligned with DESCRIPTION.`
       : "") +
     `\n\nTHREAT MODEL (${threats.length} threats):\n${threatLines}` +
     (hasNotes
@@ -1587,7 +1379,11 @@ export async function generateRecommendations(
     .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
     .map((r: Record<string, unknown>) => ({
       threatIds: Array.isArray(r.threatIds)
-        ? (r.threatIds as unknown[]).filter((id): id is string => typeof id === "string").slice(0, 20)
+        ? (r.threatIds as unknown[])
+            .filter((id): id is string => typeof id === "string")
+            .map((id) => clamp(sanitizeText(id), LIMITS.THREAT_ID).toUpperCase())
+            .filter(Boolean)
+            .slice(0, 20)
         : [],
       action: clamp(sanitizeText((r.action as string) ?? ""), 300),
       steps: Array.isArray(r.steps)
@@ -1609,21 +1405,10 @@ export async function generateRecommendations(
   };
 }
 
-/**
- * Evaluate the current security posture for each threat by comparing the
- * threat model line items against the user-provided existing controls.
- *
- * Each threat receives a verdict of SAFE / PARTIALLY_SAFE / UNSAFE plus
- * concise reasoning and a list of gaps to address.
- *
- * The full application context and any uploaded architecture diagrams are
- * included so the LLM has maximum signal for an accurate assessment.
- */
 export async function generateSafetyMetrics(
   config: LlmConfig,
   input: ThreatModelInput,
-  threats: import("@/lib/stride-engine").Threat[],
-  /** Per-threat existing controls, keyed by threat ID. May be partial. */
+  threats: Threat[],
   currentControls: Record<string, string>,
   images?: LlmImage[]
 ): Promise<SafetyMetricsResult> {
@@ -1633,7 +1418,6 @@ export async function generateSafetyMetrics(
 
   const context = buildContextString(input);
 
-  // Build a compact threat + controls summary for each threat
   const threatControlPairs = threats
     .map((t) => {
       const ctrl = (currentControls[t.id] ?? "").trim();
@@ -1650,11 +1434,13 @@ export async function generateSafetyMetrics(
     })
     .join("\n\n---\n\n");
 
+  const attachmentSummary = summarizeAttachments(images);
+
   const prompt =
     `${context}` +
     (images && images.length > 0
-      ? `\n\nATTACHED DIAGRAMS -- SUPPLEMENTARY CONTEXT (${images.length} attached): ` +
-        `Use the attached diagram(s) as additional architectural context for deployment, network zones, and component interactions ` +
+      ? `\n\nATTACHED DIAGRAMS & PDF DOCUMENTS -- SUPPLEMENTARY CONTEXT (${attachmentSummary} attached): ` +
+        `Inspect the attached diagram image(s) and/or PDF document pages as additional architectural context for deployment, network zones, and component interactions ` +
         `to assess whether listed controls realistically mitigate the in-scope threats.`
       : "") +
     `\n\nSECURITY POSTURE EVALUATION -- ${threats.length} THREAT(S)` +
@@ -1698,7 +1484,7 @@ export async function generateSafetyMetrics(
   const metrics: SafetyMetric[] = (parsed.metrics as unknown[])
     .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
     .map((m: Record<string, unknown>) => ({
-      threatId: clamp(sanitizeText((m.threatId as string) ?? ""), 10),
+      threatId: clamp(sanitizeText((m.threatId as string) ?? ""), LIMITS.THREAT_ID).toUpperCase(),
       threat: clamp(sanitizeText((m.threat as string) ?? ""), 200),
       verdict: VERDICTS.includes(m.verdict as SafetyVerdict)
         ? (m.verdict as SafetyVerdict)

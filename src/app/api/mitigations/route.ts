@@ -59,10 +59,14 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    // Optional multimodal images -- session-only, never stored
     const images = validateImages(data.images);
 
-    const result = await generateMitigations(config, input, threats, images.length > 0 ? images : undefined);
+    const result = await generateMitigations(
+      config,
+      input,
+      threats,
+      images.length > 0 ? images : undefined
+    );
     return Response.json(result);
   } catch (e) {
     return handleError(e);

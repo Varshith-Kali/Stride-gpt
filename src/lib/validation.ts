@@ -1,10 +1,3 @@
-/**
- * Input validation and sanitization for STRIDE GPT.
- *
- * All inputs received from the client are validated here before being passed
- * to the LLM. This prevents prompt injection via oversized inputs, control
- * characters, or malformed data.
- */
 import type {
   AppType,
   AuthMethod,
@@ -33,11 +26,8 @@ const AUTH_METHODS: ReadonlySet<AuthMethod> = new Set<AuthMethod>([
   "SSO",
   "API keys",
   "JWT",
-  "Biometric",
-  "Certificate-based",
 ]);
 
-/** Max lengths -- large enough for real apps, small enough to prevent abuse. */
 export const LIMITS = {
   APP_NAME: 200,
   DESCRIPTION: 8000,
@@ -51,25 +41,16 @@ export const LIMITS = {
   MAX_DFD_FLOWS: 100,
 } as const;
 
-/**
- * Strip control characters and trim. Keeps newlines and tabs (which are
- * legitimate in descriptions) but removes NULL, vertical tabs, etc.
- */
 export function sanitizeText(s: string): string {
   return s
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
     .trim();
 }
 
-/** Truncate to a max length. */
 export function clamp(s: string, max: number): string {
   return s.length > max ? s.slice(0, max) : s;
 }
 
-/**
- * Validate a ThreatModelInput received from the client.
- * Returns the sanitized input or null if invalid.
- */
 export function validateThreatModelInput(
   raw: unknown
 ): ThreatModelInput | null {
@@ -106,14 +87,30 @@ export function validateThreatModelInput(
   };
 }
 
-/**
- * Validate an array of threats returned from the LLM before using them
- * downstream (e.g. for mitigations, safety metrics, or DFD). Strips malformed entries.
- */
+const STRIDE_CATEGORIES: readonly Threat["strideCategory"][] = [
+  "Spoofing",
+  "Tampering",
+  "Repudiation",
+  "Information Disclosure",
+  "Denial of Service",
+  "Elevation of Privilege",
+];
+
+function normalizeStrideCategory(raw: string): Threat["strideCategory"] {
+  const cleaned = sanitizeText(raw).toLowerCase();
+  for (const category of STRIDE_CATEGORIES) {
+    if (cleaned === category.toLowerCase()) return category;
+  }
+  for (const category of STRIDE_CATEGORIES) {
+    if (cleaned.includes(category.toLowerCase())) return category;
+  }
+  return "Tampering";
+}
+
 export function sanitizeThreats(threats: unknown[]): Threat[] {
   return threats
     .filter((t): t is Threat => {
-      if (!t || typeof t !== "object") return false;
+      if (!t || typeof t !== "object" || Array.isArray(t)) return false;
       const th = t as Partial<Threat>;
       return (
         typeof th.threat === "string" &&
@@ -135,7 +132,7 @@ export function sanitizeThreats(threats: unknown[]): Threat[] {
         threat: clamp(sanitizeText(th.threat), LIMITS.THREAT_TITLE),
         component: clamp(sanitizeText(th.component || ""), LIMITS.THREAT_COMPONENT),
         description: clamp(sanitizeText(th.description), LIMITS.THREAT_DESCRIPTION),
-        strideCategory: th.strideCategory,
+        strideCategory: normalizeStrideCategory(th.strideCategory),
         mitreAttack: Array.isArray(th.mitreAttack)
           ? th.mitreAttack
               .filter((m) => typeof m === "string")
@@ -150,63 +147,107 @@ export function sanitizeThreats(threats: unknown[]): Threat[] {
     .slice(0, LIMITS.MAX_THREATS);
 }
 
-/** Allowed image MIME types for architecture diagram uploads. */
 const ALLOWED_IMAGE_TYPES = new Set<LlmImage["mimeType"]>([
   "image/png",
   "image/jpeg",
   "image/webp",
+  "application/pdf",
 ]);
 
-/** Max images per request. */
 const MAX_IMAGES = 5;
-
-/** Max base64 string length per image (~4 MB raw = ~5.5 MB base64). */
 const MAX_IMAGE_B64_CHARS = 5_592_405;
+const BASE64_PAYLOAD_RE = /^[A-Za-z0-9+/=\r\n]+$/;
 
-/**
- * Validate an array of LlmImage objects received from the client.
- * Silently drops invalid entries so generation is never blocked by a bad image.
- * Returns at most MAX_IMAGES validated images.
- */
+function hasExpectedBase64Prefix(
+  mimeType: LlmImage["mimeType"],
+  b64Payload: string
+): boolean {
+  const clean = b64Payload.replace(/[\r\n]/g, "").slice(0, 24);
+  if (clean.length < 6) return false;
+  if (mimeType === "image/png") return clean.startsWith("iVBORw0KGgo");
+  if (mimeType === "image/jpeg") return clean.startsWith("/9j/");
+  if (mimeType === "image/webp") return clean.startsWith("UklGR");
+  if (mimeType === "application/pdf") return clean.startsWith("JVBERi0");
+  return false;
+}
+
 export function validateImages(raw: unknown): LlmImage[] {
   if (!Array.isArray(raw)) return [];
   return (raw as unknown[])
     .filter((item): item is LlmImage => {
       if (!item || typeof item !== "object") return false;
       const img = item as Record<string, unknown>;
-      if (!ALLOWED_IMAGE_TYPES.has(img.mimeType as LlmImage["mimeType"])) return false;
+      const mime = img.mimeType as LlmImage["mimeType"];
+      if (!ALLOWED_IMAGE_TYPES.has(mime)) return false;
       if (typeof img.dataUrl !== "string") return false;
-      // Verify it looks like a data-URL with the declared MIME type
-      if (!img.dataUrl.startsWith(`data:${img.mimeType as string};base64,`)) return false;
-      // Size guard -- reject oversized images server-side too
+      const prefix = `data:${mime};base64,`;
+      if (!img.dataUrl.startsWith(prefix)) return false;
       if (img.dataUrl.length > MAX_IMAGE_B64_CHARS) return false;
+      const b64Payload = img.dataUrl.slice(prefix.length);
+      if (!b64Payload || !BASE64_PAYLOAD_RE.test(b64Payload)) return false;
+      if (!hasExpectedBase64Prefix(mime, b64Payload)) return false;
       return true;
     })
-    .map((img) => ({
-      mimeType: img.mimeType as LlmImage["mimeType"],
-      dataUrl:  img.dataUrl as string,
-      name:     typeof img.name === "string" ? clamp(sanitizeText(img.name), 200) : "image",
-    }))
+    .map((img) => {
+      const mime = img.mimeType as LlmImage["mimeType"];
+      const fallbackName = mime === "application/pdf" ? "diagram.pdf" : "diagram.png";
+      const safeName =
+        typeof img.name === "string"
+          ? clamp(
+              sanitizeText(img.name).replace(/[/\\]+/g, "_"),
+              180
+            ) || fallbackName
+          : fallbackName;
+      return {
+        mimeType: mime,
+        dataUrl: img.dataUrl as string,
+        name: safeName,
+      };
+    })
     .slice(0, MAX_IMAGES);
 }
-/**
- * Validate and sanitize the per-threat current controls map sent by the client.
- * Keys must be non-empty strings (threat IDs). Values are plain text clamped to
- * 500 chars. Unknown or malformed entries are dropped silently.
- */
-export function validateCurrentControls(
-  raw: unknown
+
+const FORBIDDEN_RECORD_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+const SAFE_THREAT_KEY_RE = /^[A-Za-z0-9_-]{1,20}$/;
+
+function validateThreatKeyedRecord(
+  raw: unknown,
+  requireNonEmptyValue: boolean
 ): Record<string, string> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const result: Record<string, string> = {};
+  const result: Record<string, string> = Object.create(null);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return result;
   let count = 0;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (count >= LIMITS.MAX_THREATS) break;
-    if (typeof k !== "string" || k.length === 0 || k.length > LIMITS.THREAT_ID) continue;
-    if (typeof v !== "string") continue;
+    if (typeof k !== "string" || typeof v !== "string") continue;
+    const cleanKey = clamp(sanitizeText(k), LIMITS.THREAT_ID);
+    if (
+      !cleanKey ||
+      FORBIDDEN_RECORD_KEYS.has(cleanKey.toLowerCase()) ||
+      !SAFE_THREAT_KEY_RE.test(cleanKey)
+    ) {
+      continue;
+    }
     const sanitized = clamp(sanitizeText(v), 500);
-    result[k] = sanitized;
+    if (requireNonEmptyValue && !sanitized) continue;
+    result[cleanKey] = sanitized;
     count++;
   }
   return result;
+}
+
+export function validateCurrentControls(
+  raw: unknown
+): Record<string, string> {
+  return validateThreatKeyedRecord(raw, false);
+}
+
+export function validateJustifications(
+  raw: unknown
+): Record<string, string> {
+  return validateThreatKeyedRecord(raw, true);
 }

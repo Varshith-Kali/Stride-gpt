@@ -6,7 +6,12 @@ import {
   handleError,
   checkRateLimit,
 } from "@/lib/api-utils";
-import { sanitizeThreats, validateThreatModelInput, validateImages } from "@/lib/validation";
+import {
+  sanitizeThreats,
+  validateThreatModelInput,
+  validateImages,
+  LIMITS,
+} from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -34,9 +39,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Optional multimodal images -- session-only, never stored
+    if (Array.isArray(data.threats) && data.threats.length > LIMITS.MAX_THREATS) {
+      return Response.json(
+        { error: `Too many threats (max ${LIMITS.MAX_THREATS}).` },
+        { status: 400 }
+      );
+    }
+
     const images = validateImages(data.images);
-    // Optional threats -- aligns DFD components with generated threat model
     const threats = Array.isArray(data.threats)
       ? sanitizeThreats(data.threats)
       : undefined;

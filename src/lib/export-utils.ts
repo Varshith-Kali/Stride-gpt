@@ -1,14 +1,3 @@
-/**
- * Export helpers for STRIDE threat model artifacts.
- * Produces clean Markdown tables, CSV, JSON, and Excel (.xlsx)
- * for any combination of threat model, mitigations, DFD,
- * and safety metrics.
- *
- * NOTE: The `xlsx` (SheetJS community) package was intentionally removed due to
- * unresolved high-severity vulnerabilities (GHSA-4r6h-8v6p-xvw6 Prototype
- * Pollution, GHSA-5pgg-2g8v-p4x9 ReDoS). Excel export is implemented via a
- * minimal self-contained OOXML writer with no external dependencies.
- */
 import type {
   ThreatModelResult,
   MitigationResult,
@@ -18,8 +7,19 @@ import type {
 
 export type ExportFormat = "xlsx" | "json";
 
+const FORMULA_TRIGGER_RE = /^\s*[=+\-@]|^[\t\r]/;
+
+function neutralizeFormulaInjection(s: string): string {
+  return FORMULA_TRIGGER_RE.test(s) ? `'${s}` : s;
+}
+
+function sanitizeDownloadFilename(name: string, fallback: string): string {
+  const cleaned = name.replace(/[/\\:*?"<>|\x00-\x1F]+/g, "_").trim();
+  return cleaned || fallback;
+}
+
 const csvEscape = (v: unknown): string => {
-  const s = String(v ?? "");
+  const s = neutralizeFormulaInjection(String(v ?? ""));
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
@@ -29,12 +29,8 @@ const csvEscape = (v: unknown): string => {
 const markdownEscape = (v: unknown): string =>
   String(v ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
 
-/* ------------------------------------------------------------------ */
-/* Threat Model                                                        */
-/* ------------------------------------------------------------------ */
-
 export function threatsToMarkdown(result: ThreatModelResult): string {
-  const header = `# STRIDE Threat Model\n\n**Generated:** ${new Date().toISOString()}\n\n## Executive Summary\n\n${result.summary}\n`;
+  const header = `# Threat Lens Threat Model\n\n**Generated:** ${new Date().toISOString()}\n\n## Executive Summary\n\n${result.summary}\n`;
   const patterns = result.detectedPatterns.length
     ? `\n## Detected Architectural Patterns\n\n${result.detectedPatterns
         .map((p) => `- ${p}`)
@@ -89,21 +85,17 @@ export function threatsToCSV(result: ThreatModelResult): string {
   ].join(",");
   const rows = result.threats.map((t) =>
     [
-      t.id,
-      t.strideCategory,
+      csvEscape(t.id),
+      csvEscape(t.strideCategory),
       csvEscape(t.threat),
       csvEscape(t.component),
       csvEscape(t.description),
       csvEscape((t.mitreAttack ?? []).join("; ")),
-      t.risk,
+      csvEscape(t.risk),
     ].join(",")
   );
   return [header, ...rows].join("\n");
 }
-
-/* ------------------------------------------------------------------ */
-/* Mitigations                                                         */
-/* ------------------------------------------------------------------ */
 
 export function mitigationsToMarkdown(result: MitigationResult): string {
   const head = ["Threat", "Mitigation", "Priority", "OWASP Reference"].join(
@@ -142,16 +134,12 @@ export function mitigationsToCSV(result: MitigationResult): string {
     [
       csvEscape(m.threat),
       csvEscape(m.mitigation),
-      m.priority,
+      csvEscape(m.priority),
       csvEscape(m.owaspReference ?? ""),
     ].join(",")
   );
   return [header, ...rows].join("\n");
 }
-
-/* ------------------------------------------------------------------ */
-/* DFD                                                                 */
-/* ------------------------------------------------------------------ */
 
 export function dfdToMarkdown(result: DfdResult): string {
   const compHead = ["Component", "Type", "Trust Level", "Threats"].join(" | ");
@@ -188,16 +176,6 @@ export function dfdToMarkdown(result: DfdResult): string {
     .join("\n")}\n`;
 }
 
-/* ================================================================== */
-/* Minimal OOXML .xlsx writer -- no external dependencies               */
-/*                                                                      */
-/* The root cause of the "corrupt workbook" error was <Sheet> (capital */
-/* S). XML is case-sensitive; the OOXML spec requires lowercase        */
-/* <sheet>. This implementation also uses a proper shared-string table */
-/* and a DataView-based ZIP builder for reliable little-endian I/O.    */
-/* ================================================================== */
-
-/** Escape a value for safe inclusion in XML text or attribute content. */
 function xmlEsc(v: unknown): string {
   return String(v ?? "")
     .replace(/&/g, "&amp;")
@@ -206,7 +184,6 @@ function xmlEsc(v: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
-/** 0-based column index -> Excel column letter (A ... Z, AA ...). */
 function colLetter(n: number): string {
   let s = "";
   for (let c = n + 1; c > 0; ) {
@@ -217,12 +194,6 @@ function colLetter(n: number): string {
   return s;
 }
 
-/**
- * Build one <worksheet> XML string.
- * - String cells use type "s" (index into shared-string table).
- * - Numeric cells use bare <v> with no explicit type attribute.
- * `sst` and `sstMap` are shared across all sheets and mutated in-place.
- */
 function buildSheetXml(
   rows: Record<string, unknown>[],
   sst: string[],
@@ -247,7 +218,6 @@ function buildSheetXml(
   }
 
   const keys = Object.keys(rows[0]);
-  // First row is the header; subsequent rows are data.
   const allRows: unknown[][] = [
     keys,
     ...rows.map((r) => keys.map((k) => r[k])),
@@ -261,7 +231,7 @@ function buildSheetXml(
           if (typeof val === "number" && Number.isFinite(val)) {
             return `<c r="${ref}"><v>${val}</v></c>`;
           }
-          const idx = addStr(String(val ?? ""));
+          const idx = addStr(neutralizeFormulaInjection(String(val ?? "")));
           return `<c r="${ref}" t="s"><v>${idx}</v></c>`;
         })
         .join("");
@@ -274,10 +244,6 @@ function buildSheetXml(
     `<worksheet ${NS}><sheetData>${rowsXml}</sheetData></worksheet>`
   );
 }
-
-/* ------------------------------------------------------------------ */
-/* CRC-32 lookup table (standard polynomial 0xEDB88320)               */
-/* ------------------------------------------------------------------ */
 
 const _CRC32: readonly number[] = (() => {
   const t = new Array<number>(256);
@@ -296,35 +262,24 @@ function calcCrc32(data: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/* ------------------------------------------------------------------ */
-/* ZIP builder -- stored (no compression), DataView for byte order     */
-/* ------------------------------------------------------------------ */
-
 interface ZipEntry {
   name: string;
   data: Uint8Array;
 }
 
-/**
- * Assemble ZIP entries into a valid .zip / .xlsx archive.
- * Uses DataView so all multi-byte integers are written little-endian
- * regardless of the host platform's native byte order.
- */
 function buildZip(entries: ZipEntry[]): Uint8Array {
   const enc = new TextEncoder();
 
-  // Pre-compute per-entry metadata
   const meta = entries.map((e) => ({
-    nb: enc.encode(e.name), // UTF-8 name bytes
+    nb: enc.encode(e.name),
     crc: calcCrc32(e.data),
     sz: e.data.length,
     data: e.data,
   }));
 
-  // Fixed header sizes (bytes)
-  const LF_FIXED = 30; // local file header
-  const CD_FIXED = 46; // central directory entry
-  const EOCD_SZ  = 22; // end-of-central-directory record
+  const LF_FIXED = 30;
+  const CD_FIXED = 46;
+  const EOCD_SZ = 22;
 
   let localTotal = 0;
   for (const m of meta) localTotal += LF_FIXED + m.nb.length + m.sz;
@@ -337,86 +292,65 @@ function buildZip(entries: ZipEntry[]): Uint8Array {
   let p = 0;
   const lfOffsets: number[] = [];
 
-  // -- Local file headers + file data ------------------------------
   for (const m of meta) {
     lfOffsets.push(p);
-    dv.setUint32(p, 0x04034b50, true); p += 4; // PK\3\4 signature
-    dv.setUint16(p, 20,         true); p += 2; // version needed (2.0)
-    dv.setUint16(p, 0,          true); p += 2; // general purpose flags
-    dv.setUint16(p, 0,          true); p += 2; // compression: stored (0)
-    dv.setUint16(p, 0,          true); p += 2; // last mod time
-    dv.setUint16(p, 0,          true); p += 2; // last mod date
-    dv.setUint32(p, m.crc,      true); p += 4; // CRC-32
-    dv.setUint32(p, m.sz,       true); p += 4; // compressed size
-    dv.setUint32(p, m.sz,       true); p += 4; // uncompressed size
-    dv.setUint16(p, m.nb.length,true); p += 2; // filename length
-    dv.setUint16(p, 0,          true); p += 2; // extra field length
-    u8.set(m.nb,   p); p += m.nb.length;
+    dv.setUint32(p, 0x04034b50, true); p += 4;
+    dv.setUint16(p, 20, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint32(p, m.crc, true); p += 4;
+    dv.setUint32(p, m.sz, true); p += 4;
+    dv.setUint32(p, m.sz, true); p += 4;
+    dv.setUint16(p, m.nb.length, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    u8.set(m.nb, p); p += m.nb.length;
     u8.set(m.data, p); p += m.sz;
   }
 
-  // -- Central directory ---------------------------------------------
   const cdStart = p;
   for (let i = 0; i < meta.length; i++) {
     const m = meta[i];
-    dv.setUint32(p, 0x02014b50,   true); p += 4; // PK\1\2 signature
-    dv.setUint16(p, 20,           true); p += 2; // version made by
-    dv.setUint16(p, 20,           true); p += 2; // version needed
-    dv.setUint16(p, 0,            true); p += 2; // flags
-    dv.setUint16(p, 0,            true); p += 2; // compression
-    dv.setUint16(p, 0,            true); p += 2; // last mod time
-    dv.setUint16(p, 0,            true); p += 2; // last mod date
-    dv.setUint32(p, m.crc,        true); p += 4; // CRC-32
-    dv.setUint32(p, m.sz,         true); p += 4; // compressed size
-    dv.setUint32(p, m.sz,         true); p += 4; // uncompressed size
-    dv.setUint16(p, m.nb.length,  true); p += 2; // filename length
-    dv.setUint16(p, 0,            true); p += 2; // extra field length
-    dv.setUint16(p, 0,            true); p += 2; // file comment length
-    dv.setUint16(p, 0,            true); p += 2; // disk number start
-    dv.setUint16(p, 0,            true); p += 2; // internal attributes
-    dv.setUint32(p, 0,            true); p += 4; // external attributes
-    dv.setUint32(p, lfOffsets[i], true); p += 4; // offset of local header
+    dv.setUint32(p, 0x02014b50, true); p += 4;
+    dv.setUint16(p, 20, true); p += 2;
+    dv.setUint16(p, 20, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint32(p, m.crc, true); p += 4;
+    dv.setUint32(p, m.sz, true); p += 4;
+    dv.setUint32(p, m.sz, true); p += 4;
+    dv.setUint16(p, m.nb.length, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint16(p, 0, true); p += 2;
+    dv.setUint32(p, 0, true); p += 4;
+    dv.setUint32(p, lfOffsets[i], true); p += 4;
     u8.set(m.nb, p); p += m.nb.length;
   }
 
-  // -- End-of-central-directory record ------------------------------
   const cdSize = p - cdStart;
-  dv.setUint32(p, 0x06054b50,    true); p += 4; // PK\5\6 signature
-  dv.setUint16(p, 0,             true); p += 2; // disk number
-  dv.setUint16(p, 0,             true); p += 2; // disk with cd start
-  dv.setUint16(p, meta.length,   true); p += 2; // entries on this disk
-  dv.setUint16(p, meta.length,   true); p += 2; // total entries
-  dv.setUint32(p, cdSize,        true); p += 4; // size of central dir
-  dv.setUint32(p, cdStart,       true); p += 4; // offset of central dir
-  dv.setUint16(p, 0,             true); p += 2; // comment length
+  dv.setUint32(p, 0x06054b50, true); p += 4;
+  dv.setUint16(p, 0, true); p += 2;
+  dv.setUint16(p, 0, true); p += 2;
+  dv.setUint16(p, meta.length, true); p += 2;
+  dv.setUint16(p, meta.length, true); p += 2;
+  dv.setUint32(p, cdSize, true); p += 4;
+  dv.setUint32(p, cdStart, true); p += 4;
+  dv.setUint16(p, 0, true); p += 2;
 
   return u8;
 }
 
-/* ================================================================== */
-/* Public Excel API                                                    */
-/* ================================================================== */
-
 export interface ExcelBundle {
   threatModel?: ThreatModelResult;
-  /** Per-threat current controls, keyed by threat ID. */
   currentControls?: Record<string, string>;
-  /** Per-threat safety metrics verdicts from the LLM. Keyed by threat ID. */
   safetyMetrics?: Record<string, SafetyMetric>;
 }
 
-/**
- * Build a single-sheet .xlsx workbook -- "STRIDE" sheet only.
- *
- * COLUMNS
- * -------------------------------------------------------------------
- * S.No | STRIDE Category | Threat Description | MITRE ATT&CK Mapping
- * | Risk Level | Existing Controls | Safety Metrics
- *
- * "Existing Controls" is populated from the per-threat current-controls
- * text the user typed into the UI. If no note was given for a threat
- * the cell is left blank.
- */
 export function buildExcelWorkbook(bundle: ExcelBundle): ArrayBuffer {
   const enc = new TextEncoder();
   const sheets: { name: string; rows: Record<string, unknown>[] }[] = [];
@@ -426,13 +360,13 @@ export function buildExcelWorkbook(bundle: ExcelBundle): ArrayBuffer {
     const safetyMap = bundle.safetyMetrics ?? {};
     const rows: Record<string, unknown>[] = bundle.threatModel.threats.map(
       (t, idx) => ({
-        "S.No":                     idx + 1,
-        "STRIDE Category":          t.strideCategory,
-        "Threat Description":       t.threat + (t.description ? "\n" + t.description : ""),
+        "S.No": idx + 1,
+        "STRIDE Category": t.strideCategory,
+        "Threat Description": t.threat + (t.description ? "\n" + t.description : ""),
         "MITRE ATT\u0026CK Mapping": (t.mitreAttack ?? []).join("; "),
-        "Risk Level":               t.risk,
-        "Existing Controls":        controls[t.id] ?? "",
-        "Safety Metrics":           safetyMap[t.id]
+        "Risk Level": t.risk,
+        "Existing Controls": controls[t.id] ?? "",
+        "Safety Metrics": safetyMap[t.id]
           ? safetyMap[t.id].verdict === "SAFE"
             ? "SAFE"
             : safetyMap[t.id].verdict === "PARTIALLY_SAFE"
@@ -444,12 +378,14 @@ export function buildExcelWorkbook(bundle: ExcelBundle): ArrayBuffer {
     sheets.push({ name: "STRIDE", rows });
   }
 
-  // -- Build SST and worksheet XMLs ---------------------------------
+  if (sheets.length === 0) {
+    sheets.push({ name: "STRIDE", rows: [] });
+  }
+
   const sst: string[] = [];
   const sstMap = new Map<string, number>();
   const sheetXmls = sheets.map((s) => buildSheetXml(s.rows, sst, sstMap));
 
-  // -- OOXML XML parts ----------------------------------------------
   const sheetCTs = sheets
     .map(
       (_, i) =>
@@ -519,11 +455,11 @@ export function buildExcelWorkbook(bundle: ExcelBundle): ArrayBuffer {
     `</sst>`;
 
   const zipEntries: ZipEntry[] = [
-    { name: "[Content_Types].xml",          data: enc.encode(contentTypesXml) },
-    { name: "_rels/.rels",                   data: enc.encode(rootRelsXml) },
-    { name: "xl/workbook.xml",              data: enc.encode(workbookXml) },
-    { name: "xl/_rels/workbook.xml.rels",   data: enc.encode(workbookRelsXml) },
-    { name: "xl/sharedStrings.xml",         data: enc.encode(sharedStringsXml) },
+    { name: "[Content_Types].xml", data: enc.encode(contentTypesXml) },
+    { name: "_rels/.rels", data: enc.encode(rootRelsXml) },
+    { name: "xl/workbook.xml", data: enc.encode(workbookXml) },
+    { name: "xl/_rels/workbook.xml.rels", data: enc.encode(workbookRelsXml) },
+    { name: "xl/sharedStrings.xml", data: enc.encode(sharedStringsXml) },
     ...sheetXmls.map((xml, i) => ({
       name: `xl/worksheets/sheet${i + 1}.xml`,
       data: enc.encode(xml),
@@ -541,14 +477,10 @@ export function downloadExcel(filename: string, bundle: ExcelBundle) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = sanitizeDownloadFilename(filename, "threat-lens-export.xlsx");
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-/* ------------------------------------------------------------------ */
-/* Generic text / file download trigger                               */
-/* ------------------------------------------------------------------ */
 
 export function downloadText(
   filename: string,
@@ -559,7 +491,7 @@ export function downloadText(
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = sanitizeDownloadFilename(filename, "threat-lens-export.txt");
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

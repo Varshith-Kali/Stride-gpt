@@ -1,37 +1,30 @@
-/**
- * useImageUpload -- session-only image state management.
- *
- * Images are held exclusively in React useState. They are never written to
- * localStorage, sessionStorage, IndexedDB, cookies, or any server. They are
- * automatically discarded when the browser tab is closed or refreshed.
- *
- * Limits (enforced client-side; mirrored server-side in validation.ts):
- *   - Max 5 images per session
- *   - Max 4 MB per image (raw file size)
- *   - Allowed MIME types: image/png, image/jpeg, image/webp
- */
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
 
+export type AllowedAttachmentMime =
+  | "image/png"
+  | "image/jpeg"
+  | "image/webp"
+  | "application/pdf";
+
 export interface UploadedImage {
-  /** Stable client-side ID for keying React lists and removal. */
   id: string;
-  /** Original filename -- display only. */
   name: string;
-  /** Human-readable size string, e.g. "1.2 MB". */
   sizeLabel: string;
-  /** MIME type -- one of the ALLOWED_TYPES below. */
-  mimeType: "image/png" | "image/jpeg" | "image/webp";
-  /** Full data-URL (base64). Sent to the LLM as multimodal context. */
+  mimeType: AllowedAttachmentMime;
   dataUrl: string;
-  /** Object URL for thumbnail preview (revoked on removal). */
   previewUrl: string;
 }
 
-const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const ALLOWED_TYPES = new Set<AllowedAttachmentMime>([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/pdf",
+]);
 const MAX_IMAGES = 5;
-const MAX_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_BYTES = 4 * 1024 * 1024;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -39,20 +32,75 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function sanitizeFilename(name: string): string {
+  const cleaned = name
+    .replace(/[\x00-\x1F\x7F/\\]+/g, "_")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.slice(0, 180) || "attachment";
+}
+
+function hasValidMagicBytes(
+  mimeType: AllowedAttachmentMime,
+  bytes: Uint8Array
+): boolean {
+  if (mimeType === "image/png") {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (mimeType === "image/jpeg") {
+    return (
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    );
+  }
+  if (mimeType === "image/webp") {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    );
+  }
+  if (mimeType === "application/pdf") {
+    return (
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46 &&
+      bytes[4] === 0x2d
+    );
+  }
+  return false;
+}
+
 let _idCounter = 0;
 function nextId(): string {
-  return `img_${Date.now()}_${_idCounter++}`;
+  return `att_${Date.now()}_${_idCounter++}`;
 }
 
 export interface UseImageUploadResult {
   images: UploadedImage[];
-  /** Add one or more files. Returns user-facing error messages for rejections. */
   addFiles: (files: FileList | File[]) => Promise<string[]>;
-  /** Remove a single image by ID, revoking its object URL. */
   removeImage: (id: string) => void;
-  /** Remove all images, revoking all object URLs. */
   clearAll: () => void;
-  /** True when the maximum image count is reached. */
   isFull: boolean;
 }
 
@@ -63,10 +111,11 @@ export function useImageUpload(): UseImageUploadResult {
     imagesRef.current = images;
   }, [images]);
 
-  // Revoke any remaining object URLs on unmount
   useEffect(() => {
     return () => {
-      imagesRef.current.forEach((i) => URL.revokeObjectURL(i.previewUrl));
+      imagesRef.current.forEach((i) => {
+        if (i.previewUrl) URL.revokeObjectURL(i.previewUrl);
+      });
     };
   }, []);
 
@@ -78,20 +127,44 @@ export function useImageUpload(): UseImageUploadResult {
       const toAdd: UploadedImage[] = [];
 
       for (const file of fileArray) {
+        const safeName = sanitizeFilename(file.name);
         if (existingCount + toAdd.length >= MAX_IMAGES) {
-          errors.push(`Maximum ${MAX_IMAGES} images allowed -- "${file.name}" skipped.`);
+          errors.push(`Maximum ${MAX_IMAGES} files allowed -- "${safeName}" skipped.`);
           continue;
         }
-        if (!ALLOWED_TYPES.has(file.type)) {
-          errors.push(`"${file.name}" is not a supported format (PNG, JPEG, WebP only).`);
+        const resolvedMime: AllowedAttachmentMime | null = ALLOWED_TYPES.has(
+          file.type as AllowedAttachmentMime
+        )
+          ? (file.type as AllowedAttachmentMime)
+          : safeName.toLowerCase().endsWith(".pdf")
+            ? "application/pdf"
+            : null;
+
+        if (!resolvedMime) {
+          errors.push(`"${safeName}" is not a supported format (PNG, JPEG, WebP, or PDF only).`);
+          continue;
+        }
+        if (file.size <= 0) {
+          errors.push(`"${safeName}" is empty.`);
           continue;
         }
         if (file.size > MAX_BYTES) {
-          errors.push(`"${file.name}" exceeds the 4 MB limit (${formatBytes(file.size)}).`);
+          errors.push(`"${safeName}" exceeds the 4 MB limit (${formatBytes(file.size)}).`);
           continue;
         }
 
-        // Read as base64 data-URL
+        const headerBuf = await file
+          .slice(0, 16)
+          .arrayBuffer()
+          .catch(() => null);
+        if (
+          !headerBuf ||
+          !hasValidMagicBytes(resolvedMime, new Uint8Array(headerBuf))
+        ) {
+          errors.push(`"${safeName}" failed file signature verification.`);
+          continue;
+        }
+
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result as string);
@@ -100,17 +173,23 @@ export function useImageUpload(): UseImageUploadResult {
         }).catch(() => null);
 
         if (!dataUrl) {
-          errors.push(`Failed to read "${file.name}".`);
+          errors.push(`Failed to read "${safeName}".`);
           continue;
         }
 
-        const previewUrl = URL.createObjectURL(file);
+        const normalizedDataUrl = dataUrl.startsWith(`data:${resolvedMime};base64,`)
+          ? dataUrl
+          : dataUrl.replace(/^data:[^;]*;base64,/, `data:${resolvedMime};base64,`);
+
+        const previewUrl =
+          resolvedMime === "application/pdf" ? "" : URL.createObjectURL(file);
+
         toAdd.push({
           id: nextId(),
-          name: file.name,
+          name: safeName,
           sizeLabel: formatBytes(file.size),
-          mimeType: file.type as UploadedImage["mimeType"],
-          dataUrl,
+          mimeType: resolvedMime,
+          dataUrl: normalizedDataUrl,
           previewUrl,
         });
       }
@@ -119,7 +198,9 @@ export function useImageUpload(): UseImageUploadResult {
         const room = Math.max(0, MAX_IMAGES - imagesRef.current.length);
         const accepted = toAdd.slice(0, room);
         const rejected = toAdd.slice(room);
-        rejected.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+        rejected.forEach((img) => {
+          if (img.previewUrl) URL.revokeObjectURL(img.previewUrl);
+        });
         if (accepted.length > 0) {
           const next = [...imagesRef.current, ...accepted];
           imagesRef.current = next;
@@ -134,14 +215,16 @@ export function useImageUpload(): UseImageUploadResult {
 
   const removeImage = useCallback((id: string) => {
     const img = imagesRef.current.find((i) => i.id === id);
-    if (img) URL.revokeObjectURL(img.previewUrl);
+    if (img && img.previewUrl) URL.revokeObjectURL(img.previewUrl);
     const next = imagesRef.current.filter((i) => i.id !== id);
     imagesRef.current = next;
     setImages(next);
   }, []);
 
   const clearAll = useCallback(() => {
-    imagesRef.current.forEach((i) => URL.revokeObjectURL(i.previewUrl));
+    imagesRef.current.forEach((i) => {
+      if (i.previewUrl) URL.revokeObjectURL(i.previewUrl);
+    });
     imagesRef.current = [];
     setImages([]);
   }, []);

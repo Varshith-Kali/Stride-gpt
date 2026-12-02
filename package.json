@@ -1,5 +1,5 @@
 {
-  "name": "stride-gpt",
+  "name": "threat-lens",
   "version": "0.2.0",
   "private": true,
   "scripts": {
@@ -10,7 +10,8 @@
     "type-check": "tsc --noEmit"
   },
   "overrides": {
-    "postcss": ">=8.5.10"
+    "postcss": ">=8.5.10",
+    "katex": ">=0.18.2"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.19",

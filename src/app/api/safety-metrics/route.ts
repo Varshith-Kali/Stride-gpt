@@ -33,7 +33,6 @@ export async function POST(req: NextRequest) {
     const { config, data } = parsed;
     if (!config) return configRequiredError();
 
-    // Validate application context
     const input = validateThreatModelInput(data.input);
     if (!input) {
       return Response.json(
@@ -42,7 +41,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Validate threats array
     if (!Array.isArray(data.threats) || data.threats.length === 0) {
       return Response.json(
         { error: "No threat model items provided. Generate a threat model first." },
@@ -64,7 +62,6 @@ export async function POST(req: NextRequest) {
       );
     }
     const currentControls = validateCurrentControls(data.currentControls);
-    // Optional multimodal images -- session-only, never stored
     const images = validateImages(data.images);
 
     const result = await generateSafetyMetrics(

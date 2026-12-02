@@ -38,7 +38,6 @@ export function ApiConfigDialog({
     { ok: boolean; message: string } | null
   >(null);
 
-
   const handleSave = () => {
     if (!apiKey.trim()) {
       toast.error("Please enter your OpenAI API key.");
@@ -83,7 +82,6 @@ export function ApiConfigDialog({
     }
   };
 
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md rounded-2xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
@@ -106,7 +104,6 @@ export function ApiConfigDialog({
           }}
         >
           <div className="space-y-4 sm:space-y-5 py-1 sm:py-2">
-            {/* Security badge */}
             <div className="flex items-start sm:items-center gap-2.5 p-3 rounded-xl bg-neutral-50 border border-neutral-200">
               <ShieldCheck className="w-4 h-4 text-neutral-600 flex-shrink-0 mt-0.5 sm:mt-0" />
               <p className="text-xs text-neutral-600 leading-relaxed">
@@ -115,7 +112,6 @@ export function ApiConfigDialog({
               </p>
             </div>
 
-            {/* API key */}
             <div className="space-y-2">
               <Label htmlFor="api-key" className="text-xs text-neutral-500">
                 API KEY
@@ -135,8 +131,8 @@ export function ApiConfigDialog({
                   autoCorrect="off"
                   autoCapitalize="off"
                   spellCheck={false}
-                  data-1p-ignore       // disable 1Password autofill
-                  data-lpignore="true" // disable LastPass autofill
+                  data-1p-ignore
+                  data-lpignore="true"
                 />
                 <button
                   type="button"
@@ -153,7 +149,6 @@ export function ApiConfigDialog({
               </div>
             </div>
 
-            {/* Model -- fixed to GPT-5.5, displayed as read-only */}
             <div className="space-y-2">
               <Label className="text-xs text-neutral-500">MODEL</Label>
               <div className="min-h-11 py-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 sm:px-4 flex items-center justify-between gap-2 flex-wrap">
@@ -163,7 +158,6 @@ export function ApiConfigDialog({
             </div>
           </div>
 
-          {/* Test result */}
           {testResult && (
             <div
               className={`flex items-start gap-2 p-3 mt-3 rounded-xl text-xs break-words ${

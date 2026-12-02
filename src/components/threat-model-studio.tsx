@@ -18,6 +18,7 @@ import {
   Cloud,
   Users,
   FileSpreadsheet,
+  FileText,
   ImagePlus,
   X,
   ChevronDown,
@@ -136,10 +137,7 @@ const AUTH_METHODS: AuthMethod[] = [
   "SSO",
   "API keys",
   "JWT",
-  "Biometric",
-  "Certificate-based",
 ];
-
 
 const EXAMPLE_APPS = [
   {
@@ -148,7 +146,7 @@ const EXAMPLE_APPS = [
     appType: "Mobile application" as AppType,
     description:
       "A consumer mobile banking app that lets users view account balances, transfer money to contacts via phone number, deposit checks via photo capture, and receive push notifications for transactions. The app communicates with a backend API gateway which routes requests to microservices for auth, transactions, notifications, and fraud detection. PII and PCI data are stored in an encrypted PostgreSQL database. A third-party KYC vendor is called during onboarding.",
-    authentication: ["JWT", "Biometric"] as AuthMethod[],
+    authentication: ["JWT"] as AuthMethod[],
     internetFacing: true,
     sensitiveData: true,
     usesCloud: true,
@@ -247,10 +245,12 @@ const riskColor = (risk: string) => {
 
 export function ThreatModelStudio({
   config,
+  envConfigured = false,
   onOpenConfig,
   onReset,
 }: {
   config: import("@/lib/llm-config").LlmConfig | null;
+  envConfigured?: boolean;
   onOpenConfig: () => void;
   onReset?: (resetFn: () => void) => void;
 }) {
@@ -267,7 +267,6 @@ export function ThreatModelStudio({
   const [activeTab, setActiveTab] = useState<TabId>("threats");
   const [loading, setLoading] = useState<TabId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Streaming progress -- chars received from SSE stream during threat model generation
   const [streamProgress, setStreamProgress] = useState(0);
 
   const [threatModel, setThreatModel] = useState<ThreatModelResult | null>(null);
@@ -275,16 +274,12 @@ export function ThreatModelStudio({
   const [dfd, setDfd] = useState<DfdResult | null>(null);
   const [safetyMetrics, setSafetyMetrics] = useState<SafetyMetricsResult | null>(null);
   const [highlightedThreatId, setHighlightedThreatId] = useState<string | null>(null);
-  // Per-threat current controls -- keyed by threat ID. Session-only state.
   const [currentControls, setCurrentControls] = useState<Record<string, string>>({});
 
-  // Session-only image upload state -- never persisted to any storage.
   const { images, addFiles, removeImage, clearAll: clearImages, isFull } = useImageUpload();
 
   const resultsRef = useRef<HTMLDivElement>(null);
 
-  /** Reset ALL analysis state -- form fields + results + controls + images.
-   *  API key is intentionally NOT touched (session-only, cleared only on tab close/refresh). */
   const resetStudio = useCallback(() => {
     setAppName("");
     setAppType("Web application");
@@ -305,11 +300,9 @@ export function ThreatModelStudio({
     setHighlightedThreatId(null);
     setCurrentControls({});
     clearImages();
-    // Scroll back to the top of the studio
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [clearImages]);
 
-  // Register reset function with parent so NavBar can trigger it
   useEffect(() => {
     onReset?.(resetStudio);
   }, [onReset, resetStudio]);
@@ -320,8 +313,6 @@ export function ThreatModelStudio({
     setActiveTab("threats");
   }, []);
 
-  // Switch section tabs and scroll smoothly to the start of the tab section
-  // (flush below the 56px sticky top navbar, never jumping to the top of the whole page)
   const handleTabSwitch = useCallback((tabId: TabId) => {
     setHighlightedThreatId(null);
     setActiveTab(tabId);
@@ -333,7 +324,6 @@ export function ThreatModelStudio({
     });
   }, []);
 
-  // Scroll smoothly to a threat card after switching from DFD -> Threat Model tab
   useEffect(() => {
     if (activeTab !== "threats" || !highlightedThreatId) return;
 
@@ -354,7 +344,6 @@ export function ThreatModelStudio({
       }
     };
 
-    // Wait slightly for AnimatePresence mode="wait" (250ms) to mount ThreatsTab
     rafOrTimer = setTimeout(tryScroll, 280);
 
     return () => {
@@ -394,7 +383,7 @@ export function ThreatModelStudio({
   });
 
   const requireConfig = () => {
-    if (!config) {
+    if (!envConfigured && !config) {
       toast.error("Configure your LLM API key first.");
       onOpenConfig();
       return false;
@@ -420,7 +409,6 @@ export function ThreatModelStudio({
         body: JSON.stringify({
           config,
           input: buildInput(),
-          // Images are base64 data-URLs -- zero server persistence
           images: images.length > 0
             ? images.map((img) => ({ mimeType: img.mimeType, dataUrl: img.dataUrl, name: img.name }))
             : undefined,
@@ -432,11 +420,6 @@ export function ThreatModelStudio({
         throw new Error(err.error || `Failed to generate threat model (${res.status})`);
       }
 
-      // --- Read the SSE stream ------------------------------------------
-      // The route sends `data: {...}\n\n` events:
-      //   { type: "progress", chars: N }  -- live token counter
-      //   { type: "done",     data: {...} } -- final parsed result
-      //   { type: "error",    message: "..." } -- LLM error
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let lineBuffer = "";
@@ -450,7 +433,6 @@ export function ThreatModelStudio({
           lineBuffer += decoder.decode();
         }
 
-        // SSE events are delimited by double newlines; flush remaining buffer when done
         const parts = lineBuffer.split("\n\n");
         lineBuffer = done ? "" : (parts.pop() ?? "");
 
@@ -480,7 +462,6 @@ export function ThreatModelStudio({
       }
 
       setThreatModel(finalResult);
-      // Reset downstream artifacts and current controls on new threat model
       setMitigations(null);
       setDfd(null);
       setSafetyMetrics(null);
@@ -500,8 +481,7 @@ export function ThreatModelStudio({
       setLoading(null);
       setStreamProgress(0);
     }
-  }, [config, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images]);
-
+  }, [config, envConfigured, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images]);
 
   const generateMitigations = useCallback(async () => {
     if (!requireConfig()) return;
@@ -543,7 +523,7 @@ export function ThreatModelStudio({
     } finally {
       setLoading(null);
     }
-  }, [config, onOpenConfig, threatModel, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images]);
+  }, [config, envConfigured, onOpenConfig, threatModel, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images]);
 
   const generateDfd = useCallback(async () => {
     if (!requireConfig()) return;
@@ -585,9 +565,8 @@ export function ThreatModelStudio({
     } finally {
       setLoading(null);
     }
-  }, [config, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images, threatModel]);
+  }, [config, envConfigured, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images, threatModel]);
 
-  /** Generate Safety Metrics -- evaluates each threat against its current control. */
   const handleGenerateSafety = useCallback(async () => {
     if (!requireConfig()) return;
     if (!threatModel || threatModel.threats.length === 0) {
@@ -629,11 +608,10 @@ export function ThreatModelStudio({
     } finally {
       setLoading(null);
     }
-  }, [config, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images, threatModel, currentControls]);
+  }, [config, envConfigured, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images, threatModel, currentControls]);
 
   const hasAnyResult = threatModel || mitigations || dfd || safetyMetrics;
 
-  // useMemo: only recompute when safetyMetrics changes -- not on every keystroke.
   const safetyMetricsMap = useMemo(
     () =>
       safetyMetrics
@@ -642,8 +620,6 @@ export function ThreatModelStudio({
     [safetyMetrics]
   );
 
-  // useMemo: stable object reference stops child components re-rendering on
-  // every form keystroke when the bundle contents haven't actually changed.
   const excelBundle = useMemo<ExcelBundle>(
     () => ({
       threatModel: threatModel ?? undefined,
@@ -657,7 +633,6 @@ export function ThreatModelStudio({
   return (
     <section id="studio" className="relative pt-2 pb-6 sm:pt-3 sm:pb-10 flex-1 overflow-x-clip">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Tool header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
           <div className="min-w-0">
             <h2 className="text-title text-neutral-900">
@@ -674,8 +649,8 @@ export function ThreatModelStudio({
                   size="sm"
                   onClick={() => {
                     try {
-                      downloadExcel("stride-gpt-report.xlsx", excelBundle);
-                      toast.success("Downloaded stride-gpt-report.xlsx");
+                      downloadExcel("threat-lens-report.xlsx", excelBundle);
+                      toast.success("Downloaded threat-lens-report.xlsx");
                     } catch {
                       toast.error("Failed to generate Excel file. Please try again.");
                     }
@@ -698,11 +673,11 @@ export function ThreatModelStudio({
                         safetyMetrics,
                       };
                       downloadText(
-                        "stride-gpt-report.json",
+                        "threat-lens-report.json",
                         JSON.stringify(payload, null, 2),
                         "application/json"
                       );
-                      toast.success("Downloaded stride-gpt-report.json");
+                      toast.success("Downloaded threat-lens-report.json");
                     } catch {
                       toast.error("Failed to export JSON.");
                     }
@@ -727,10 +702,8 @@ export function ThreatModelStudio({
           </div>
         </div>
 
-        {/* Input panel */}
         <Card className="p-4 sm:p-6 lg:p-8 apple-card">
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 lg:gap-8">
-            {/* Left: form */}
             <div className="lg:col-span-3 space-y-5 sm:space-y-6 min-w-0">
               <div className="space-y-2.5">
                 <h3 className="text-title text-neutral-900">
@@ -803,7 +776,7 @@ export function ThreatModelStudio({
                   id="description"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Describe the application or review scope (primary input). If you include specific recommendations, suggestions, or a targeted focus area such as an API integration, threat modeling will center around those first; attached diagrams provide extra architectural context..."
+                  placeholder="Describe the application or review scope (primary input). If you include specific recommendations, suggestions, or a targeted focus area such as an API integration, threat modeling will center around those first; attached diagrams or PDFs provide extra architectural context..."
                   className="min-h-[140px] max-h-[280px] overflow-y-auto thin-scrollbar rounded-xl resize-none"
                 />
                 <div className="flex items-center justify-between text-xs text-neutral-400">
@@ -838,7 +811,6 @@ export function ThreatModelStudio({
                 </div>
               </div>
 
-              {/* Image Upload Zone -- optional, session-only */}
               <ImageUploadZone
                 images={images}
                 isFull={isFull}
@@ -848,7 +820,6 @@ export function ThreatModelStudio({
               />
             </div>
 
-            {/* Right: toggles + CTA */}
             <div className="lg:col-span-2 space-y-4 min-w-0">
               <h3 className="text-title text-neutral-900">Architecture</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
@@ -906,7 +877,6 @@ export function ThreatModelStudio({
           </div>
         </Card>
 
-        {/* Results */}
         <div ref={resultsRef} className="mt-8 sm:mt-10 scroll-mt-16">
           {error && (
             <div className="mb-6 flex items-start sm:items-center gap-3 p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 break-words">
@@ -917,7 +887,6 @@ export function ThreatModelStudio({
 
           {hasAnyResult ? (
             <div className="space-y-6">
-              {/* Tab bar */}
               <div className="sticky top-14 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-2.5 tabbar-solid">
                 <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                   {TABS.map((tab) => {
@@ -964,7 +933,6 @@ export function ThreatModelStudio({
                 </div>
               </div>
 
-              {/* Tab content */}
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeTab}
@@ -1028,8 +996,6 @@ export function ThreatModelStudio({
     </section>
   );
 }
-
-/* ---------------- Safety Metrics Tab ---------------- */
 
 const verdictConfig: Record<
   string,
@@ -1104,7 +1070,6 @@ function SafetyMetricsTab({
     );
   }
 
-  // Tally verdicts
   const counts = result.metrics.reduce(
     (acc, m) => {
       acc[m.verdict] = (acc[m.verdict] ?? 0) + 1;
@@ -1115,7 +1080,6 @@ function SafetyMetricsTab({
 
   return (
     <div className="space-y-6">
-      {/* Overall posture card */}
       <Card className="p-4 sm:p-6 apple-card">
         <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
           <div className="min-w-0">
@@ -1135,7 +1099,6 @@ function SafetyMetricsTab({
           </Button>
         </div>
 
-        {/* Summary badges */}
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap mb-4">
           {(["SAFE", "PARTIALLY_SAFE", "UNSAFE"] as const).map((v) => {
             const cfg = verdictConfig[v];
@@ -1152,7 +1115,6 @@ function SafetyMetricsTab({
           })}
         </div>
 
-        {/* Overall posture text */}
         <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-50 border border-neutral-200">
           <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wide mb-2">
             Overall Security Posture
@@ -1161,7 +1123,6 @@ function SafetyMetricsTab({
         </div>
       </Card>
 
-      {/* Per-threat metric cards */}
       <div className="space-y-3">
         {result.metrics.map((m) => {
           const cfg = verdictConfig[m.verdict] ?? verdictConfig["UNSAFE"];
@@ -1255,8 +1216,6 @@ function EmptyState() {
   );
 }
 
-/* ---------------- Threats Tab ---------------- */
-
 function ThreatsTab({
   result,
   loading,
@@ -1270,7 +1229,6 @@ function ThreatsTab({
 }: {
   result: ThreatModelResult | null;
   loading: boolean;
-  /** Chars received from SSE stream so far -- 0 when not streaming. */
   streamProgress?: number;
   highlightedThreatId?: string | null;
   onNext: () => void;
@@ -1334,7 +1292,6 @@ function ThreatsTab({
         )}
       </Card>
 
-      {/* STRIDE category strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
         {counts.map((c) => (
           <div
@@ -1354,7 +1311,6 @@ function ThreatsTab({
         ))}
       </div>
 
-      {/* Threat list */}
       <div className="space-y-3">
         {result.threats.map((t, i) => {
           const normalizedId = t.id.trim().toUpperCase();
@@ -1381,7 +1337,6 @@ function ThreatsTab({
         </Card>
       )}
 
-      {/* Next actions */}
       <div className="flex flex-col sm:flex-row flex-wrap gap-2.5 sm:gap-3">
         <Button
           onClick={onNext}
@@ -1462,7 +1417,6 @@ function ThreatCard({
             {threat.description}
           </p>
 
-          {/* Component + MITRE metadata -- its own dedicated row */}
           <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-xs pb-1">
             <span className="text-neutral-500 break-words">
               <span className="text-neutral-400">Component:</span>{" "}
@@ -1483,7 +1437,6 @@ function ThreatCard({
             )}
           </div>
 
-          {/* Current controls -- always a full-width block below metadata, left-anchored */}
           <div className="mt-3 pt-3 border-t border-neutral-100">
             <button
               type="button"
@@ -1535,8 +1488,6 @@ function ThreatCard({
     </Card>
   );
 }
-
-/* ---------------- Mitigations Tab ---------------- */
 
 function MitigationsTab({
   result,
@@ -1642,8 +1593,6 @@ function MitigationsTab({
   );
 }
 
-/* ---------------- DFD Tab ---------------- */
-
 const TRUST_ZONE_META: Record<
   DfdTrustLevel,
   { badge: string; dot: string; label: string }
@@ -1741,7 +1690,7 @@ function DfdTab({
     appName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "stride-gpt";
+      .replace(/^-|-$/g, "") || "threat-lens";
 
   const zoneCounts = reconciledComponents.reduce(
     (acc, c) => {
@@ -1808,7 +1757,6 @@ function DfdTab({
           </div>
         </div>
 
-        {/* DFD shape & trust-zone legend */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-neutral-50 border border-neutral-200 mb-4 text-xs">
           <div className="flex items-center gap-3 flex-wrap text-neutral-600">
             <span className="font-medium text-neutral-800">Shapes:</span>
@@ -1843,7 +1791,6 @@ function DfdTab({
           </div>
         </div>
 
-        {/* Rendered Mermaid DFD */}
         <div className="rounded-xl bg-white border border-neutral-200 p-3 sm:p-4 mb-5 overflow-visible">
           <MermaidRenderer
             source={result.mermaid}
@@ -1853,7 +1800,6 @@ function DfdTab({
           />
         </div>
 
-        {/* Copy Mermaid for draw.io / mermaid.live */}
         <CopyMermaidBar source={result.mermaid} />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
@@ -1962,8 +1908,6 @@ function DfdTab({
     </div>
   );
 }
-
-/* ---------------- Shared bits ---------------- */
 
 function CopyMermaidBar({ source }: { source: string }) {
   const [copied, setCopied] = useState(false);
@@ -2208,8 +2152,6 @@ function ExportMenu({
   );
 }
 
-/* ---------------- Image Upload Zone ---------------- */
-
 function ImageUploadZone({
   images,
   isFull,
@@ -2242,8 +2184,8 @@ function ImageUploadZone({
       <div className="flex items-start sm:items-center justify-between gap-2 flex-wrap">
         <Label className="text-xs text-neutral-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-relaxed">
           <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-          <span>Reference diagrams</span>
-          <span className="text-neutral-400 font-normal">(optional supplementary context &middot; Architecture, DFD, or Sequence &middot; up to 5 &middot; max 4 MB each)</span>
+          <span>Reference diagrams &amp; PDFs</span>
+          <span className="text-neutral-400 font-normal">(optional supplementary context &middot; Architecture, DFD, Sequence, or PDF &middot; up to 5 &middot; max 4 MB each)</span>
         </Label>
         {images.length > 0 && (
           <button
@@ -2256,7 +2198,6 @@ function ImageUploadZone({
         )}
       </div>
 
-      {/* Drop zone */}
       {!isFull && (
         <div
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -2271,15 +2212,15 @@ function ImageUploadZone({
         >
           <ImagePlus className="w-6 h-6 text-neutral-400 shrink-0" />
           <p className="text-xs text-neutral-500 text-center leading-relaxed">
-            Drag &amp; drop architecture, DFD, or sequence diagrams here, or{" "}
+            Drag &amp; drop architecture, DFD, or sequence diagrams (images or PDF) here, or{" "}
             <span className="font-medium text-neutral-700">click to browse</span>
             <br />
-            <span className="text-neutral-400">Used as extra architectural context alongside your Application Description &middot; PNG &middot; JPEG &middot; WebP</span>
+            <span className="text-neutral-400">Used as extra architectural context alongside your Application Description &middot; PNG &middot; JPEG &middot; WebP &middot; PDF</span>
           </p>
           <input
             ref={inputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
             multiple
             className="hidden"
             onChange={(e) => { if (e.target.files) handleFiles(e.target.files); e.target.value = ""; }}
@@ -2287,36 +2228,49 @@ function ImageUploadZone({
         </div>
       )}
 
-      {/* Thumbnails */}
       {images.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-          {images.map((img) => (
-            <div
-              key={img.id}
-              className="relative group rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50"
-            >
-              <img
-                src={img.previewUrl}
-                alt={img.name}
-                className="w-full h-24 sm:h-28 object-cover"
-              />
-              <div className="absolute inset-0 bg-black/0 sm:group-hover:bg-black/40 transition-colors flex items-start justify-end p-1.5 sm:p-0 sm:items-center sm:justify-center pointer-events-none">
-                <button
-                  type="button"
-                  onClick={() => onRemove(img.id)}
-                  className="pointer-events-auto opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/95 shadow-sm flex items-center justify-center hover:bg-white"
-                  title="Remove image"
-                  aria-label={`Remove ${img.name}`}
-                >
-                  <X className="w-4 h-4 text-neutral-800" />
-                </button>
+          {images.map((img) => {
+            const isPdf = img.mimeType === "application/pdf";
+            return (
+              <div
+                key={img.id}
+                className="relative group rounded-xl overflow-hidden border border-neutral-200 bg-neutral-50"
+              >
+                {isPdf ? (
+                  <div className="w-full h-24 sm:h-28 flex flex-col items-center justify-center gap-1.5 bg-neutral-100/80 px-3 text-center">
+                    <div className="w-9 h-9 rounded-lg bg-white border border-neutral-200 shadow-2xs flex items-center justify-center">
+                      <FileText className="w-4 h-4 text-neutral-800" />
+                    </div>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-neutral-900 text-white">
+                      PDF Document
+                    </span>
+                  </div>
+                ) : (
+                  <img
+                    src={img.previewUrl}
+                    alt={img.name}
+                    className="w-full h-24 sm:h-28 object-cover"
+                  />
+                )}
+                <div className="absolute inset-0 bg-black/0 sm:group-hover:bg-black/40 transition-colors flex items-start justify-end p-1.5 sm:p-0 sm:items-center sm:justify-center pointer-events-none">
+                  <button
+                    type="button"
+                    onClick={() => onRemove(img.id)}
+                    className="pointer-events-auto opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/95 shadow-sm flex items-center justify-center hover:bg-white"
+                    title={isPdf ? "Remove PDF" : "Remove image"}
+                    aria-label={`Remove ${img.name}`}
+                  >
+                    <X className="w-4 h-4 text-neutral-800" />
+                  </button>
+                </div>
+                <div className="px-2 py-1.5 border-t border-neutral-200">
+                  <p className="text-[10px] text-neutral-600 truncate font-medium">{img.name}</p>
+                  <p className="text-[10px] text-neutral-400 tabular-nums">{img.sizeLabel}</p>
+                </div>
               </div>
-              <div className="px-2 py-1.5 border-t border-neutral-200">
-                <p className="text-[10px] text-neutral-600 truncate font-medium">{img.name}</p>
-                <p className="text-[10px] text-neutral-400 tabular-nums">{img.sizeLabel}</p>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
