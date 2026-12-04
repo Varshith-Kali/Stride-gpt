@@ -3,12 +3,27 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
-import { Settings, Zap, Check, RotateCcw } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Settings,
+  Zap,
+  Check,
+  RotateCcw,
+  LayoutGrid,
+  Archive,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThreatModelStudio } from "@/components/threat-model-studio";
 import { ApiConfigDialog } from "@/components/api-config-dialog";
 import { useLLMConfig } from "@/hooks/use-llm-config";
 import { PROVIDER_MODELS } from "@/lib/llm-config";
+import { inventoryStore } from "@/lib/inventory";
+
+let _pendingStudioReset = false;
+
+export function requestPendingStudioReset() {
+  _pendingStudioReset = true;
+}
 
 export default function Page() {
   const { config, envConfigured, save } = useLLMConfig();
@@ -18,6 +33,10 @@ export default function Page() {
 
   const handleReset = useCallback((fn: () => void) => {
     resetRef.current = fn;
+    if (_pendingStudioReset) {
+      _pendingStudioReset = false;
+      fn();
+    }
   }, []);
 
   const triggerReset = useCallback(() => {
@@ -29,7 +48,7 @@ export default function Page() {
       <NavBar
         envConfigured={envConfigured}
         configured={!!config}
-        providerLabel={config ? providerLabel(config.provider, config.model) : null}
+        providerLabel={config ? formatProviderLabel(config.provider, config.model) : null}
         onOpenConfig={() => {
           if (!envConfigured) setConfigOpen(true);
         }}
@@ -57,12 +76,12 @@ export default function Page() {
   );
 }
 
-function providerLabel(_provider: string, model: string): string {
+export function formatProviderLabel(_provider: string, model: string): string {
   const found = PROVIDER_MODELS.openai.find((m) => m.id === model);
-  return found ? `OpenAI - ${found.label}` : "OpenAI";
+  return found ? `OpenAI \u00b7 ${found.label}` : "OpenAI";
 }
 
-function NavBar({
+export function NavBar({
   envConfigured,
   configured,
   providerLabel,
@@ -73,10 +92,13 @@ function NavBar({
   configured: boolean;
   providerLabel: string | null;
   onOpenConfig: () => void;
-  onNewAnalysis: () => void;
+  onNewAnalysis?: () => void;
 }) {
+  const pathname = usePathname() ?? "/";
+  const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [justReset, setJustReset] = useState(false);
+  const [inventoryCount, setInventoryCount] = useState(0);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -92,12 +114,38 @@ function NavBar({
     };
   }, []);
 
+  useEffect(() => {
+    let mounted = true;
+    const syncCount = () => {
+      inventoryStore
+        .list()
+        .then((items) => {
+          if (mounted) setInventoryCount(items.length);
+        })
+        .catch(() => undefined);
+    };
+    syncCount();
+    const unsubscribe = inventoryStore.subscribe(syncCount);
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, []);
+
   const handleNewAnalysis = () => {
-    onNewAnalysis();
+    if (pathname !== "/") {
+      requestPendingStudioReset();
+      router.push("/");
+      return;
+    }
+    onNewAnalysis?.();
     setJustReset(true);
     if (flashTimer.current) clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => setJustReset(false), 1800);
   };
+
+  const isStudio = pathname === "/";
+  const isInventory = pathname.startsWith("/inventory");
 
   return (
     <header
@@ -107,25 +155,75 @@ function NavBar({
     >
       <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 min-w-0">
         <Link href="/" className="flex items-center gap-3 shrink-0 min-w-0 group">
-          <span className="font-display text-[22px] sm:text-[25px] leading-none tracking-[-0.035em] whitespace-nowrap">
-            <span className="font-bold text-neutral-950">Threat</span>{" "}
-            <span className="font-semibold text-neutral-600 transition-colors group-hover:text-neutral-900">
+          <span className="font-display text-[24px] sm:text-[28px] leading-none tracking-[-0.035em] whitespace-nowrap">
+            <span className="font-bold text-neutral-900">Threat</span>{" "}
+            <span className="font-semibold text-brand-800 transition-colors group-hover:text-brand-700">
               Lens
             </span>
           </span>
-          <span className="hidden md:inline-block h-4 w-px bg-neutral-200" aria-hidden="true" />
-          <span className="hidden md:inline text-[10px] tracking-[0.04em] text-neutral-400 font-normal whitespace-nowrap self-end pb-0.5">
+          <span className="hidden md:inline-block h-4 w-px bg-gold-500/60" aria-hidden="true" />
+          <span className="hidden md:inline text-[10px] tracking-[0.04em] text-neutral-500 font-normal whitespace-nowrap self-end pb-0.5">
             Threat Modeling tool
           </span>
         </Link>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <nav
+            aria-label="Primary navigation"
+            className="inline-flex items-center gap-0.5 h-9 px-1 rounded-full border border-neutral-200/90 bg-white/90"
+          >
+            <Link
+              href="/"
+              aria-current={isStudio ? "page" : undefined}
+              aria-label="Studio"
+              className={`relative inline-flex items-center justify-center gap-1.5 h-7 px-2.5 sm:px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-800/45 ${
+                isStudio
+                  ? "text-brand-800 font-semibold"
+                  : "text-neutral-600 hover:text-brand-800"
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 sm:hidden shrink-0" />
+              <span className="hidden sm:inline">Studio</span>
+              {isStudio && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 w-[60%] h-[2px] rounded-full bg-gold-500"
+                />
+              )}
+            </Link>
+
+            <Link
+              href="/inventory"
+              aria-current={isInventory ? "page" : undefined}
+              aria-label="Inventory"
+              className={`relative inline-flex items-center justify-center gap-1.5 h-7 px-2.5 sm:px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-800/45 ${
+                isInventory
+                  ? "text-brand-800 font-semibold"
+                  : "text-neutral-600 hover:text-brand-800"
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5 sm:hidden shrink-0" />
+              <span className="hidden sm:inline">Inventory</span>
+              {inventoryCount > 0 && (
+                <span className="inline-flex items-center justify-center rounded-full bg-neutral-100 text-neutral-700 text-[11px] font-medium tabular-nums px-1.5 min-w-[18px] h-[18px]">
+                  {inventoryCount}
+                </span>
+              )}
+              {isInventory && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 w-[60%] h-[2px] rounded-full bg-gold-500"
+                />
+              )}
+            </Link>
+          </nav>
+
           {envConfigured ? (
             <div
               className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full text-xs font-medium border border-neutral-300 text-neutral-700 whitespace-nowrap shrink-0"
               title="Connected"
             >
-              <Check className="w-3 h-3 text-neutral-900 shrink-0" />
+              <Check className="w-3 h-3 text-gold-600 shrink-0" />
               <span>Connected</span>
             </div>
           ) : (
@@ -134,20 +232,20 @@ function NavBar({
               className={`inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full text-xs font-medium transition-all border whitespace-nowrap shrink-0 ${
                 configured
                   ? "border-neutral-300 text-neutral-700 hover:bg-neutral-100"
-                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                  : "border-gold-500/50 bg-gold-100 text-[#6B4E1F] hover:bg-[#EFE2CA]"
               }`}
               title={providerLabel ?? "Configure LLM provider"}
             >
               {configured ? (
                 <>
-                  <Check className="w-3 h-3 text-neutral-900 shrink-0" />
+                  <Check className="w-3 h-3 text-gold-600 shrink-0" />
                   <span className="hidden sm:inline">{providerLabel}</span>
                   <span className="sm:hidden">LLM Ready</span>
                   <Settings className="w-3 h-3 sm:hidden shrink-0" />
                 </>
               ) : (
                 <>
-                  <Zap className="w-3 h-3 shrink-0" />
+                  <Zap className="w-3 h-3 text-gold-600 shrink-0" />
                   <span className="hidden min-[380px]:inline">Configure LLM</span>
                   <span className="min-[380px]:hidden">LLM Key</span>
                 </>
@@ -187,12 +285,13 @@ function NavBar({
 function CompactHero() {
   return (
     <section className="relative pt-4 pb-2 sm:pt-6 sm:pb-3 overflow-hidden">
+      <div className="absolute inset-0 hero-glow pointer-events-none" aria-hidden />
       <div className="absolute inset-0 grain-overlay opacity-60" aria-hidden />
       <div
-        className="absolute inset-0 opacity-[0.04]"
+        className="absolute inset-0"
         style={{
           backgroundImage:
-            "linear-gradient(to right, #000 1px, transparent 1px), linear-gradient(to bottom, #000 1px, transparent 1px)",
+            "linear-gradient(to right, rgba(122, 28, 33, 0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(122, 28, 33, 0.045) 1px, transparent 1px)",
           backgroundSize: "64px 64px",
         }}
         aria-hidden
@@ -208,7 +307,7 @@ function CompactHero() {
           >
             Threat model
             <br />
-            <span className="text-neutral-400">in minutes, not weeks.</span>
+            <span className="text-neutral-500">in minutes, not weeks.</span>
           </motion.h1>
         </div>
       </div>
@@ -216,21 +315,20 @@ function CompactHero() {
   );
 }
 
-function Footer() {
+export function Footer() {
   return (
-    <footer className="mt-auto border-t border-neutral-200 bg-neutral-50/50">
+    <footer className="mt-auto border-t border-gold-500/40 bg-brand-900 bg-[radial-gradient(ellipse_at_20%_0%,rgba(226,197,140,0.08),transparent_55%)]">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-xs text-neutral-500 text-center sm:text-left">
-          <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-xs text-white/60 text-center sm:text-left">
+          <div className="flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
             <span className="font-display text-sm tracking-[-0.025em] whitespace-nowrap">
-              <span className="font-semibold text-neutral-900">Threat</span>{" "}
-              <span className="font-medium text-neutral-500">Lens</span>
+              <span className="font-semibold text-white/90">Threat</span>{" "}
+              <span className="font-medium text-gold-300">Lens</span>
             </span>
-            <span className="text-neutral-400" aria-hidden="true">&middot;</span>
-            <span>AI-powered threat modeling</span>
+            <span className="text-white/60">AI-powered threat modeling</span>
           </div>
-          <span className="text-neutral-400 whitespace-nowrap">
-            &copy; {new Date().getFullYear()} Threat Lens
+          <span className="text-white/60 whitespace-nowrap">
+            &copy; {new Date().getFullYear()} IDFC FIRST Bank. Internal use only.
           </span>
         </div>
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect, useMemo, useDeferredValue, type DragEvent } from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Shield,
@@ -57,6 +58,10 @@ import {
   getDfdNodeId,
   reconcileDfdComponentThreats,
 } from "@/lib/dfd-helpers";
+import {
+  inventoryStore,
+  buildEntry,
+} from "@/lib/inventory";
 import type {
   AppType,
   AuthMethod,
@@ -231,15 +236,15 @@ const TABS: {
 const riskColor = (risk: string) => {
   switch (risk) {
     case "Critical":
-      return "bg-neutral-900 text-white";
+      return "bg-red-600 text-white";
     case "High":
-      return "bg-neutral-700 text-white";
+      return "bg-orange-700 text-white";
     case "Medium":
-      return "bg-neutral-400 text-white";
+      return "bg-slate-700 text-white";
     case "Low":
-      return "bg-neutral-200 text-neutral-900";
+      return "bg-slate-500 text-white";
     default:
-      return "bg-neutral-200 text-neutral-900";
+      return "bg-slate-500 text-white";
   }
 };
 
@@ -254,6 +259,7 @@ export function ThreatModelStudio({
   onOpenConfig: () => void;
   onReset?: (resetFn: () => void) => void;
 }) {
+  const router = useRouter();
   const [appName, setAppName] = useState("");
   const [appType, setAppType] = useState<AppType>("Web application");
   const [description, setDescription] = useState("");
@@ -469,6 +475,23 @@ export function ThreatModelStudio({
       toast.success(
         `Identified ${finalResult.threats.length} threats across STRIDE categories`
       );
+      if (finalResult.threats.length > 0) {
+        try {
+          const entry = buildEntry(
+            { appName, appType },
+            finalResult
+          );
+          await inventoryStore.save(entry);
+          toast.success("Saved to Inventory", {
+            action: {
+              label: "View",
+              onClick: () => router.push("/inventory"),
+            },
+          });
+        } catch {
+          toast.error("Unable to save threat model to inventory.");
+        }
+      }
       setTimeout(
         () => resultsRef.current?.scrollIntoView({ behavior: "smooth" }),
         200
@@ -481,7 +504,7 @@ export function ThreatModelStudio({
       setLoading(null);
       setStreamProgress(0);
     }
-  }, [config, envConfigured, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images]);
+  }, [config, envConfigured, onOpenConfig, appName, appType, description, authentication, internetFacing, sensitiveData, usesCloud, hasMultipleTenants, images, router]);
 
   const generateMitigations = useCallback(async () => {
     if (!requireConfig()) return;
@@ -682,27 +705,27 @@ export function ThreatModelStudio({
                       toast.error("Failed to export JSON.");
                     }
                   }}
-                  className="rounded-full border-neutral-300 h-9 px-3.5 sm:px-4 text-xs sm:text-sm whitespace-nowrap"
+                  className="rounded-full border-neutral-300 hover:border-brand-800/40 hover:text-brand-800 h-9 px-3.5 sm:px-4 text-xs sm:text-sm whitespace-nowrap"
                 >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <Download className="w-3.5 h-3.5 shrink-0 text-brand-800" />
                   Export JSON
                 </Button>
               </div>
             )}
-            <div className="flex items-center gap-2 sm:gap-3 text-[11px] sm:text-xs text-neutral-400 font-mono flex-wrap">
-              <span className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-neutral-900 shrink-0" />
+            <div className="flex items-center gap-2 sm:gap-3 text-[11px] sm:text-xs text-neutral-500 font-mono flex-wrap">
+              <span className="flex items-center gap-1.5 whitespace-nowrap text-gold-700 font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-gold-500 shrink-0" />
                 STRIDE
               </span>
-              <span className="text-neutral-300">|</span>
+              <span className="text-gold-500/50">|</span>
               <span className="whitespace-nowrap">OWASP LLM/ASI</span>
-              <span className="text-neutral-300">|</span>
+              <span className="text-gold-500/50">|</span>
               <span className="whitespace-nowrap">MITRE ATT&CK</span>
             </div>
           </div>
         </div>
 
-        <Card className="p-4 sm:p-6 lg:p-8 apple-card">
+        <Card className="p-4 sm:p-6 lg:p-8 apple-card brand-line-top">
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 lg:gap-8">
             <div className="lg:col-span-3 space-y-5 sm:space-y-6 min-w-0">
               <div className="space-y-2.5">
@@ -710,7 +733,7 @@ export function ThreatModelStudio({
                   Application Profile
                 </h3>
                 <div className="flex items-start gap-2">
-                  <span className="text-xs font-medium text-neutral-400 h-7 inline-flex items-center shrink-0">
+                  <span className="text-xs font-medium text-neutral-500 h-7 inline-flex items-center shrink-0">
                     Try:
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -721,7 +744,7 @@ export function ThreatModelStudio({
                         variant="outline"
                         size="sm"
                         onClick={() => loadExample(i)}
-                        className="h-7 px-2.5 text-xs font-medium text-neutral-700 border-neutral-200 hover:border-neutral-400 hover:bg-neutral-50 rounded-full whitespace-nowrap"
+                        className="h-7 px-2.5 text-xs font-medium text-neutral-700 border-neutral-200 hover:bg-brand-50 hover:border-brand-800/30 hover:text-brand-800 rounded-full whitespace-nowrap"
                       >
                         {ex.label}
                       </Button>
@@ -779,7 +802,7 @@ export function ThreatModelStudio({
                   placeholder="Describe the application or review scope (primary input). If you include specific recommendations, suggestions, or a targeted focus area such as an API integration, threat modeling will center around those first; attached diagrams or PDFs provide extra architectural context..."
                   className="min-h-[140px] max-h-[280px] overflow-y-auto thin-scrollbar rounded-xl resize-none"
                 />
-                <div className="flex items-center justify-between text-xs text-neutral-400">
+                <div className="flex items-center justify-between text-xs text-neutral-500">
                   <span>{deferredDescription.length} characters</span>
                   {description.length > 0 && description.length < 10 && (
                     <span className="text-amber-600">
@@ -801,7 +824,7 @@ export function ThreatModelStudio({
                       onClick={() => toggleAuth(m)}
                       className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all border ${
                         authentication.includes(m)
-                          ? "bg-neutral-900 text-white border-neutral-900"
+                          ? "bg-brand-50 text-brand-800 border-brand-800/60"
                           : "bg-white text-neutral-700 border-neutral-300 hover:border-neutral-500"
                       }`}
                     >
@@ -858,11 +881,11 @@ export function ThreatModelStudio({
                   size="lg"
                   onClick={generateThreats}
                   disabled={loading !== null}
-                  className="w-full h-12 rounded-full bg-neutral-900 text-white hover:bg-neutral-800 text-sm sm:text-base font-medium"
+                  className="w-full h-12 rounded-full bg-brand-800 text-white hover:bg-brand-700 active:scale-[0.98] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_6px_18px_-6px_rgba(122,28,33,0.45)] text-sm sm:text-base font-medium"
                 >
                   {loading === "threats" ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0 text-white" />
                       Analyzing...
                     </>
                   ) : (
@@ -887,7 +910,7 @@ export function ThreatModelStudio({
 
           {hasAnyResult ? (
             <div className="space-y-6">
-              <div className="sticky top-14 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-2.5 tabbar-solid">
+              <div className="sticky top-14 z-20 px-2.5 py-2 rounded-2xl border border-neutral-200/90 tabbar-solid">
                 <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                   {TABS.map((tab) => {
                     const Icon = tab.icon;
@@ -912,8 +935,8 @@ export function ThreatModelStudio({
                         onClick={() => handleTabSwitch(tab.id)}
                         className={`flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-all whitespace-nowrap shrink-0 ${
                           activeTab === tab.id
-                            ? "bg-neutral-900 text-white"
-                            : "text-neutral-600 hover:bg-neutral-100"
+                            ? "bg-brand-800 text-white"
+                            : "text-neutral-600 hover:bg-brand-50 hover:text-brand-800"
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -922,8 +945,8 @@ export function ThreatModelStudio({
                           <span
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                               activeTab === tab.id
-                                ? "bg-white"
-                                : "bg-neutral-900"
+                                ? "bg-gold-400"
+                                : "bg-gold-500"
                             }`}
                           />
                         )}
@@ -1051,10 +1074,10 @@ function SafetyMetricsTab({
           <span className="font-medium text-red-700">UNSAFE</span> for each identified threat.
         </p>
         {!hasThreats && (
-          <p className="text-xs text-neutral-400 mb-6">Generate a threat model first.</p>
+          <p className="text-xs text-neutral-500 mb-6">Generate a threat model first.</p>
         )}
         {hasThreats && (
-          <p className="text-xs text-neutral-400 mb-6">
+          <p className="text-xs text-neutral-500 mb-6">
             Add current controls on threat cards for a more accurate evaluation.
           </p>
         )}
@@ -1116,8 +1139,9 @@ function SafetyMetricsTab({
         </div>
 
         <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-50 border border-neutral-200">
-          <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wide mb-2">
-            Overall Security Posture
+          <p className="flex items-center gap-2 text-xs font-semibold text-neutral-500 uppercase tracking-wide mb-2">
+            <span className="gold-bar" aria-hidden="true" />
+            <span>Overall Security Posture</span>
           </p>
           <p className="text-sm text-neutral-700 leading-relaxed break-words">{result.overallPosture}</p>
         </div>
@@ -1127,10 +1151,10 @@ function SafetyMetricsTab({
         {result.metrics.map((m) => {
           const cfg = verdictConfig[m.verdict] ?? verdictConfig["UNSAFE"];
           return (
-            <Card key={m.threatId} className="p-4 sm:p-5 apple-card">
+            <Card key={m.threatId} className="p-4 sm:p-5 apple-card hover:border-brand-800/15">
               <div className="flex items-start justify-between gap-3 mb-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-neutral-400 font-mono">{m.threatId}</span>
+                  <span className="text-xs text-gold-700 font-mono">{m.threatId}</span>
                 </div>
                 <span
                   className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-semibold border ${cfg.bg} ${cfg.text} ${cfg.border} flex-shrink-0`}
@@ -1148,8 +1172,9 @@ function SafetyMetricsTab({
 
               {m.gaps.length > 0 && (
                 <div className="mt-2">
-                  <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wide mb-1.5">
-                    Gaps to Address
+                  <p className="flex items-center gap-2 text-xs font-semibold text-neutral-500 uppercase tracking-wide mb-1.5">
+                    <span className="gold-bar" aria-hidden="true" />
+                    <span>Gaps to Address</span>
                   </p>
                   <ul className="space-y-1">
                     {m.gaps.map((gap, i) => (
@@ -1183,10 +1208,24 @@ function ToggleRow({
   onCheckedChange: (v: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200">
+    <div
+      className={`flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 border transition-colors duration-200 ${
+        checked ? "border-brand-800/15" : "border-neutral-200"
+      }`}
+    >
       <div className="flex items-center gap-3 min-w-0">
-        <div className="w-9 h-9 rounded-lg bg-white border border-neutral-200 flex items-center justify-center shrink-0">
-          <Icon className="w-4 h-4 text-neutral-700" />
+        <div
+          className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 transition-colors duration-200 ${
+            checked
+              ? "bg-brand-50 border-brand-800/20"
+              : "bg-white border-neutral-200"
+          }`}
+        >
+          <Icon
+            className={`w-4 h-4 transition-colors duration-200 ${
+              checked ? "text-brand-800" : "text-neutral-700"
+            }`}
+          />
         </div>
         <div className="min-w-0">
           <div className="text-sm font-medium text-neutral-900 leading-snug">{label}</div>
@@ -1249,7 +1288,12 @@ function ThreatsTab({
 
   return (
     <div className="space-y-6">
-      <Card className="p-4 sm:p-6 lg:p-8 apple-card">
+      <Card className="relative p-4 sm:p-6 lg:p-8 apple-card">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-4 bottom-4 w-[3px] rounded-r-full"
+          style={{ background: "var(--gold-gradient)" }}
+        />
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="flex-1 min-w-0">
             <h3 className="text-title text-neutral-900 mb-2">Executive Summary</h3>
@@ -1274,8 +1318,9 @@ function ThreatsTab({
 
         {result.detectedPatterns.length > 0 && (
           <div className="mt-5 sm:mt-6 pt-5 sm:pt-6 border-t border-neutral-200">
-            <p className="text-xs text-neutral-500 mb-3">
-              DETECTED ARCHITECTURAL PATTERNS
+            <p className="flex items-center gap-2 text-xs text-neutral-500 mb-3">
+              <span className="gold-bar" aria-hidden="true" />
+              <span>DETECTED ARCHITECTURAL PATTERNS</span>
             </p>
             <div className="flex flex-wrap gap-2">
               {result.detectedPatterns.map((p, i) => (
@@ -1296,7 +1341,7 @@ function ThreatsTab({
         {counts.map((c) => (
           <div
             key={c.name}
-            className="p-3.5 sm:p-4 rounded-2xl bg-white border border-neutral-200 hover:border-neutral-400 transition-colors"
+            className="p-3.5 sm:p-4 apple-card hover:border-brand-800/25"
           >
             <div
               className={`w-8 h-8 rounded-lg ${c.color} flex items-center justify-center font-semibold text-sm mb-2.5 sm:mb-3`}
@@ -1375,7 +1420,7 @@ function ThreatCard({
   return (
     <Card
       id={`threat-card-${normalizedThreatId}`}
-      className={`p-4 sm:p-5 apple-card scroll-mt-28 transition-all duration-300 ${
+      className={`p-4 sm:p-5 apple-card hover:border-brand-800/15 scroll-mt-28 transition-all duration-300 ${
         isHighlighted
           ? "ring-2 ring-neutral-900 border-neutral-900 bg-neutral-50/70 shadow-md"
           : ""
@@ -1392,7 +1437,7 @@ function ThreatCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2 sm:gap-3 mb-1">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <span className="text-xs text-neutral-400 font-mono">
+              <span className="text-xs text-gold-700 font-mono">
                 {threat.id}
               </span>
               <span className="text-xs text-neutral-500 break-words">{threat.category}</span>
@@ -1419,12 +1464,12 @@ function ThreatCard({
 
           <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-xs pb-1">
             <span className="text-neutral-500 break-words">
-              <span className="text-neutral-400">Component:</span>{" "}
+              <span className="text-neutral-500">Component:</span>{" "}
               {threat.component}
             </span>
             {threat.mitreAttack && threat.mitreAttack.length > 0 && (
               <div className="flex items-center gap-1 flex-wrap">
-                <span className="text-neutral-400">MITRE:</span>
+                <span className="text-neutral-500">MITRE:</span>
                 {threat.mitreAttack.map((m, i) => (
                   <span
                     key={i}
@@ -1441,7 +1486,7 @@ function ThreatCard({
             <button
               type="button"
               onClick={() => setShowControl((v) => !v)}
-              className="flex items-center gap-1.5 text-xs text-neutral-500 hover:text-neutral-700 transition-colors py-0.5"
+              className="flex items-center gap-1.5 text-xs text-neutral-500 hover:text-brand-800 transition-colors py-0.5"
             >
               {showControl ? (
                 <ChevronUp className="w-3 h-3 shrink-0" />
@@ -1452,7 +1497,7 @@ function ThreatCard({
                 ? "Edit current controls"
                 : "Add current controls (optional)"}
               {currentControl && (
-                <span className="ml-1 w-1.5 h-1.5 rounded-full bg-neutral-900 shrink-0" />
+                <span className="ml-1 w-1.5 h-1.5 rounded-full bg-brand-800 shrink-0" />
               )}
             </button>
             <AnimatePresence>
@@ -1471,13 +1516,13 @@ function ThreatCard({
                     placeholder={`Describe existing controls for ${threat.id}... e.g. "MFA enforced on all admin accounts via Azure AD Conditional Access; WAF rules block common injection patterns"`}
                     maxLength={500}
                     rows={3}
-                    className="mt-2 w-full text-xs text-neutral-700 placeholder-neutral-400 bg-neutral-50 border border-neutral-200 rounded-lg p-3 resize-y focus:outline-none focus:ring-1 focus:ring-neutral-400 min-h-[84px]"
+                    className="mt-2 w-full text-xs text-neutral-700 placeholder-neutral-400 bg-neutral-50 border border-neutral-200 rounded-lg p-3 resize-y focus:outline-none focus:ring-1 focus:ring-brand-800/40 focus:border-brand-800/50 min-h-[84px]"
                   />
                   <div className="flex justify-between items-center gap-2 mt-1 flex-wrap">
-                    <span className="text-[10px] text-neutral-400">
+                    <span className="text-[10px] text-neutral-500">
                       Used in Excel export &amp; as context for the LLM
                     </span>
-                    <span className="text-[10px] text-neutral-400 tabular-nums">{currentControl.length}/500</span>
+                    <span className="text-[10px] text-neutral-500 tabular-nums">{currentControl.length}/500</span>
                   </div>
                 </motion.div>
               )}
@@ -1543,7 +1588,7 @@ function MitigationsTab({
           {result.mitigations.map((m, i) => (
             <div
               key={i}
-              className="p-3.5 sm:p-4 rounded-xl bg-neutral-50 border border-neutral-200"
+              className="p-3.5 sm:p-4 rounded-xl bg-neutral-50 border border-neutral-200 hover:border-brand-800/15 transition-colors"
             >
               <div className="flex items-start justify-between gap-2.5 sm:gap-3 mb-2">
                 <div className="flex-1 min-w-0">
@@ -1599,7 +1644,7 @@ const TRUST_ZONE_META: Record<
 > = {
   External: {
     badge: "bg-red-50 text-red-900 border-red-200",
-    dot: "bg-[#9C1D26]",
+    dot: "bg-[var(--brand-600)]",
     label: "External (Untrusted)",
   },
   DMZ: {
@@ -1620,7 +1665,7 @@ const TRUST_ZONE_META: Record<
 };
 
 const THREAT_TAG_STYLE: Record<string, string> = {
-  Critical: "bg-red-700 text-white border-red-800 hover:bg-red-800",
+  Critical: "bg-red-600 text-white border-red-700 hover:bg-red-700",
   High: "bg-orange-700 text-white border-orange-800 hover:bg-orange-800",
   Medium: "bg-slate-700 text-white border-slate-800 hover:bg-slate-800",
   Low: "bg-slate-500 text-white border-slate-600 hover:bg-slate-600",
@@ -1761,7 +1806,7 @@ function DfdTab({
           <div className="flex items-center gap-3 flex-wrap text-neutral-600">
             <span className="font-medium text-neutral-800">Shapes:</span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-2.5 rounded-[2px] bg-[#9C1D26] inline-block" />
+              <span className="w-3 h-2.5 rounded-[2px] bg-[var(--brand-600)] inline-block" />
               External Entity
             </span>
             <span className="inline-flex items-center gap-1.5">
@@ -1804,7 +1849,10 @@ function DfdTab({
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
           <div className="min-w-0">
-            <h4 className="text-xs text-neutral-500 mb-3">COMPONENTS</h4>
+            <h4 className="flex items-center gap-2 text-xs text-neutral-500 mb-3">
+              <span className="gold-bar" aria-hidden="true" />
+              <span>COMPONENTS</span>
+            </h4>
             <div className="space-y-2">
               {reconciledComponents.map((c, i) => {
                 const meta = TRUST_ZONE_META[c.trustLevel] ?? TRUST_ZONE_META.Internal;
@@ -1856,7 +1904,10 @@ function DfdTab({
             </div>
           </div>
           <div className="min-w-0">
-            <h4 className="text-xs text-neutral-500 mb-3">DATA FLOWS</h4>
+            <h4 className="flex items-center gap-2 text-xs text-neutral-500 mb-3">
+              <span className="gold-bar" aria-hidden="true" />
+              <span>DATA FLOWS</span>
+            </h4>
             <div className="space-y-2">
               {result.flows.map((f, i) => (
                 <div
@@ -2011,7 +2062,7 @@ function PromptToGenerate({
         Generate {title}
       </Button>
       {requiresThreats && (
-        <p className="text-xs text-neutral-400 mt-4">
+        <p className="text-xs text-neutral-500 mt-4">
           Requires a threat model first.
         </p>
       )}
@@ -2106,9 +2157,9 @@ function ExportMenu({
         <Button
           variant="outline"
           size="sm"
-          className="rounded-full border-neutral-300 shrink-0"
+          className="rounded-full border-neutral-300 hover:border-brand-800/40 hover:text-brand-800 shrink-0"
         >
-          <Download className="w-3 h-3" />
+          <Download className="w-3 h-3 text-brand-800" />
           Export
           <ChevronRight className="w-3 h-3" />
         </Button>
@@ -2185,13 +2236,13 @@ function ImageUploadZone({
         <Label className="text-xs text-neutral-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-relaxed">
           <ImagePlus className="w-3.5 h-3.5 shrink-0" />
           <span>Reference diagrams &amp; PDFs</span>
-          <span className="text-neutral-400 font-normal">(optional supplementary context &middot; Architecture, DFD, Sequence, or PDF &middot; up to 5 &middot; max 4 MB each)</span>
+          <span className="text-neutral-500 font-normal">(optional supplementary context &middot; Architecture, DFD, Sequence, or PDF &middot; up to 5 &middot; max 4 MB each)</span>
         </Label>
         {images.length > 0 && (
           <button
             type="button"
             onClick={onClearAll}
-            className="text-xs text-neutral-400 hover:text-neutral-600 transition-colors whitespace-nowrap shrink-0"
+            className="text-xs text-neutral-500 hover:text-brand-800 transition-colors whitespace-nowrap shrink-0"
           >
             Clear all
           </button>
@@ -2215,7 +2266,7 @@ function ImageUploadZone({
             Drag &amp; drop architecture, DFD, or sequence diagrams (images or PDF) here, or{" "}
             <span className="font-medium text-neutral-700">click to browse</span>
             <br />
-            <span className="text-neutral-400">Used as extra architectural context alongside your Application Description &middot; PNG &middot; JPEG &middot; WebP &middot; PDF</span>
+            <span className="text-neutral-500">Used as extra architectural context alongside your Application Description &middot; PNG &middot; JPEG &middot; WebP &middot; PDF</span>
           </p>
           <input
             ref={inputRef}
@@ -2266,7 +2317,7 @@ function ImageUploadZone({
                 </div>
                 <div className="px-2 py-1.5 border-t border-neutral-200">
                   <p className="text-[10px] text-neutral-600 truncate font-medium">{img.name}</p>
-                  <p className="text-[10px] text-neutral-400 tabular-nums">{img.sizeLabel}</p>
+                  <p className="text-[10px] text-neutral-500 tabular-nums">{img.sizeLabel}</p>
                 </div>
               </div>
             );

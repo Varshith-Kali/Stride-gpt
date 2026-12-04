@@ -84,7 +84,7 @@ export function ApiConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md rounded-2xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
+      <DialogContent className="sm:max-w-md rounded-2xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6 brand-line-top">
         <DialogHeader className="text-left">
           <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-semibold pr-6">
             <Zap className="w-4 h-4 text-neutral-900 shrink-0" />
@@ -153,7 +153,7 @@ export function ApiConfigDialog({
               <Label className="text-xs text-neutral-500">MODEL</Label>
               <div className="min-h-11 py-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 sm:px-4 flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-sm font-medium text-neutral-900 whitespace-nowrap">GPT-5.5</span>
-                <span className="text-xs text-neutral-400">Latest - Internal enterprise model</span>
+                <span className="text-xs text-neutral-500">Latest - Internal enterprise model</span>
               </div>
             </div>
           </div>
@@ -203,7 +203,7 @@ export function ApiConfigDialog({
             <Button
               type="submit"
               disabled={!apiKey.trim()}
-              className="w-full sm:w-auto rounded-full bg-neutral-900 text-white hover:bg-neutral-800"
+              className="w-full sm:w-auto rounded-full bg-brand-800 text-white hover:bg-brand-700"
             >
               <Check className="w-4 h-4" />
               Save & Connect

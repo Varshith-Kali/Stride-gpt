@@ -44,7 +44,7 @@ export interface DiagramNodeTags {
 }
 
 const RISK_PILL_COLORS: Record<string, { fill: string; hover: string }> = {
-  Critical: { fill: "#991b1b", hover: "#7f1d1d" },
+  Critical: { fill: "#dc2626", hover: "#b91c1c" },
   High: { fill: "#c2410c", hover: "#9a3412" },
   Medium: { fill: "#334155", hover: "#1e293b" },
   Low: { fill: "#475569", hover: "#334155" },
@@ -52,7 +52,7 @@ const RISK_PILL_COLORS: Record<string, { fill: string; hover: string }> = {
 };
 
 const RISK_BADGE_CLASSES: Record<string, string> = {
-  Critical: "bg-red-700 text-white border-red-800",
+  Critical: "bg-red-600 text-white border-red-700",
   High: "bg-orange-700 text-white border-orange-800",
   Medium: "bg-slate-700 text-white border-slate-800",
   Low: "bg-slate-500 text-white border-slate-600",
@@ -210,7 +210,6 @@ function sanitizeMermaidSource(source: string): string {
 
 const DISALLOWED_SVG_TAGS = new Set([
   "script",
-  "foreignobject",
   "iframe",
   "object",
   "embed",
@@ -384,6 +383,18 @@ export function MermaidRenderer({
     if (needsMount) {
       const initialVb = svgEl.getAttribute("viewBox") ?? "";
       svgEl.dataset.baseViewBox = initialVb;
+      svgEl
+        .querySelectorAll(
+          "g.node text, g.node tspan, g.node .nodeLabel, g.node foreignObject div, g.node foreignObject span, g.node foreignObject p"
+        )
+        .forEach((el) => {
+          el.setAttribute("fill", "#ffffff");
+          if (el instanceof SVGElement || el instanceof HTMLElement) {
+            el.style.fill = "#ffffff";
+            el.style.color = "#ffffff";
+            el.style.fontWeight = "600";
+          }
+        });
       deoverlapEdgeLabels(svgEl);
     }
 
@@ -631,7 +642,7 @@ export function MermaidRenderer({
   if (rendering) {
     return (
       <div className={`flex items-center justify-center py-12 ${className}`}>
-        <div className="text-sm text-neutral-400">Rendering diagram...</div>
+        <div className="text-sm text-neutral-500">Rendering diagram...</div>
       </div>
     );
   }
@@ -654,12 +665,12 @@ export function MermaidRenderer({
       {showControls && (
         <div className="flex items-center justify-between gap-2 mb-3 pb-2.5 border-b border-neutral-100 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-[11px] font-mono text-neutral-400">
+            <span className="text-[11px] font-mono text-neutral-500">
               Zoom: {Math.round(zoom * 100)}%
             </span>
             {nodeTags && Object.values(nodeTags).some((n) => n.tags.length > 0) && (
               <span className="text-[11px] text-neutral-500">
-                Click any threat pill (e.g. <span className="font-mono font-semibold text-neutral-700">T001</span>) to inspect it in Threat Model
+                Click any threat pill (e.g. <span className="font-mono font-semibold text-gold-700">T001</span>) to inspect it in Threat Model
               </span>
             )}
           </div>
@@ -668,7 +679,7 @@ export function MermaidRenderer({
               type="button"
               onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
               disabled={zoom <= 0.5}
-              className="inline-flex items-center justify-center h-7 w-7 rounded-lg border border-neutral-200 text-neutral-600 hover:bg-neutral-100 disabled:opacity-40 transition-colors"
+              className="inline-flex items-center justify-center h-7 w-7 rounded-lg border border-neutral-200 text-neutral-600 hover:border-brand-800/40 hover:text-brand-800 active:bg-brand-50 active:text-brand-800 disabled:opacity-40 transition-colors"
               title="Zoom out"
               aria-label="Zoom out"
             >
@@ -678,7 +689,7 @@ export function MermaidRenderer({
               type="button"
               onClick={() => setZoom(1)}
               disabled={zoom === 1}
-              className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-neutral-200 text-[11px] font-medium text-neutral-600 hover:bg-neutral-100 disabled:opacity-40 transition-colors gap-1"
+              className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-neutral-200 text-[11px] font-medium text-neutral-600 hover:border-brand-800/40 hover:text-brand-800 active:bg-brand-50 active:text-brand-800 disabled:opacity-40 transition-colors gap-1"
               title="Reset zoom"
               aria-label="Reset zoom"
             >
@@ -689,7 +700,7 @@ export function MermaidRenderer({
               type="button"
               onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.25).toFixed(2)))}
               disabled={zoom >= 2.5}
-              className="inline-flex items-center justify-center h-7 w-7 rounded-lg border border-neutral-200 text-neutral-600 hover:bg-neutral-100 disabled:opacity-40 transition-colors"
+              className="inline-flex items-center justify-center h-7 w-7 rounded-lg border border-neutral-200 text-neutral-600 hover:border-brand-800/40 hover:text-brand-800 active:bg-brand-50 active:text-brand-800 disabled:opacity-40 transition-colors"
               title="Zoom in"
               aria-label="Zoom in"
             >
@@ -698,7 +709,7 @@ export function MermaidRenderer({
             <button
               type="button"
               onClick={handleDownloadSvg}
-              className="inline-flex items-center justify-center h-7 px-2.5 ml-1 rounded-lg border border-neutral-200 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 transition-colors gap-1"
+              className="inline-flex items-center justify-center h-7 px-2.5 ml-1 rounded-lg border border-neutral-200 text-[11px] font-medium text-neutral-700 hover:border-brand-800/40 hover:text-brand-800 active:bg-brand-50 active:text-brand-800 transition-colors gap-1"
               title="Download SVG"
             >
               <Download className="w-3 h-3" />
@@ -709,7 +720,7 @@ export function MermaidRenderer({
       )}
 
       {expandedNode && (
-        <div className="mb-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-col gap-2">
+        <div className="mb-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200 border-l-2 border-l-gold-500 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-neutral-900">
               Threats mapped to {expandedNode.componentName} ({expandedNode.tags.length})
@@ -757,7 +768,7 @@ export function MermaidRenderer({
           style={{
             width: `${Math.round(zoom * 100)}%`,
           }}
-          className="mermaid-container mx-auto [&_svg]:w-full [&_svg]:!max-w-none [&_svg]:h-auto [&_svg]:mx-auto [&_svg]:block [&_.edgeLabel_rect]:!fill-white [&_.edgeLabel_rect]:!opacity-95 [&_.labelBkg]:!bg-white/95 [&_.edgeLabel]:!text-[11px] [&_.edgeLabel_text]:!text-[11px] [&_.edgeLabel_tspan]:!text-[11px] [&_.cluster-label_text]:!font-semibold transition-[width] duration-150"
+          className="mermaid-container mx-auto [&_svg]:w-full [&_svg]:!max-w-none [&_svg]:h-auto [&_svg]:mx-auto [&_svg]:block [&_.node_text]:!fill-white [&_.node_tspan]:!fill-white [&_.nodeLabel]:!text-white [&_.nodeLabel]:!fill-white [&_.edgeLabel_rect]:!fill-white [&_.edgeLabel_rect]:!opacity-95 [&_.labelBkg]:!bg-white/95 [&_.edgeLabel]:!text-[11px] [&_.edgeLabel_text]:!text-[11px] [&_.edgeLabel_tspan]:!text-[11px] [&_.cluster-label_text]:!font-semibold transition-[width] duration-150"
         />
       </div>
 

@@ -10,7 +10,7 @@ export default function Icon() {
         style={{
           width: 32,
           height: 32,
-          background: "#111111",
+          background: "#5A1216",
           borderRadius: 8,
           display: "flex",
           alignItems: "center",
@@ -26,7 +26,7 @@ export default function Icon() {
         >
           <path
             d="M16 2.5 L28 6.5 V15 C28 22 22.5 27.2 16 29.5 C9.5 27.2 4 22 4 15 V6.5 Z"
-            stroke="white"
+            stroke="#FFFFFF"
             strokeWidth="1.8"
             strokeLinejoin="round"
             fill="none"
@@ -35,13 +35,13 @@ export default function Icon() {
             cx="16"
             cy="14.5"
             r="4.2"
-            stroke="white"
+            stroke="#E2C58C"
             strokeWidth="1.8"
             fill="none"
           />
           <path
             d="M19.1 17.6 L22 20.5"
-            stroke="white"
+            stroke="#E2C58C"
             strokeWidth="1.8"
             strokeLinecap="round"
           />
