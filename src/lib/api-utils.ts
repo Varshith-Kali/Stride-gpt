@@ -35,7 +35,16 @@ function parseEnvFileKey(filePath: string): string | undefined {
   }
 }
 
+const ENV_CACHE_TTL_MS = 15_000;
+let _cachedEnvConfig: LlmConfig | null = null;
+let _cachedEnvConfigAt = 0;
+
 export function getEnvConfig(): LlmConfig | null {
+  const now = Date.now();
+  if (_cachedEnvConfigAt > 0 && now - _cachedEnvConfigAt < ENV_CACHE_TTL_MS) {
+    return _cachedEnvConfig;
+  }
+
   const cwd = process.cwd();
   const localFileKey = parseEnvFileKey(path.join(cwd, ".env.local"));
   const envFileKey = parseEnvFileKey(path.join(cwd, ".env"));
@@ -49,14 +58,18 @@ export function getEnvConfig(): LlmConfig | null {
     process.env.OPENAI_API_KEY;
 
   if (typeof rawKey !== "string" || rawKey.trim().length === 0) {
+    _cachedEnvConfig = null;
+    _cachedEnvConfigAt = now;
     return null;
   }
 
-  return validateConfig({
+  _cachedEnvConfig = validateConfig({
     provider: "openai",
     apiKey: rawKey,
     model: DEFAULT_MODEL.openai,
   });
+  _cachedEnvConfigAt = now;
+  return _cachedEnvConfig;
 }
 
 const MAX_BODY_BYTES = 20_971_520;
@@ -123,7 +136,7 @@ export function checkRateLimit(req: NextRequest): NextResponse | null {
   return null;
 }
 
-async function readBodyWithLimit(
+export async function readBodyWithLimit(
   req: NextRequest,
   maxBytes: number
 ): Promise<{ ok: true; text: string } | { ok: false; tooLarge: boolean }> {

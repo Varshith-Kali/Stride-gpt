@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit, handleError } from "@/lib/api-utils";
+import { checkRateLimit, handleError, readBodyWithLimit } from "@/lib/api-utils";
 import { validateInventoryEntry } from "@/lib/inventory";
 import { getInventoryRepository } from "@/lib/inventory/server-repository";
 
@@ -42,17 +42,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rawText = await req.text();
-    if (new TextEncoder().encode(rawText).byteLength > MAX_INVENTORY_BODY_BYTES) {
+    const bodyResult = await readBodyWithLimit(req, MAX_INVENTORY_BODY_BYTES);
+    if (!bodyResult.ok) {
       return NextResponse.json(
-        { error: "Inventory entry payload too large." },
-        { status: 413 }
+        {
+          error: bodyResult.tooLarge
+            ? "Inventory entry payload too large (max 256 KB)."
+            : "Failed to read request body.",
+        },
+        { status: bodyResult.tooLarge ? 413 : 400 }
       );
     }
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(rawText);
+      parsed = JSON.parse(bodyResult.text);
     } catch {
       return NextResponse.json(
         { error: "Invalid JSON in request body." },

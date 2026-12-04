@@ -54,6 +54,30 @@ const inMemoryServerRepository: InventoryRepository = {
   },
 };
 
+const UPSTREAM_TIMEOUT_MS = 10_000;
+
+async function fetchUpstream(
+  url: string,
+  init: NonNullable<Parameters<typeof fetch>[1]>
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      ...init,
+      redirect: "error",
+      signal: controller.signal,
+    });
+  } catch (e: unknown) {
+    if (e instanceof Error && e.name === "AbortError") {
+      throw new Error("Upstream inventory storage timed out");
+    }
+    throw new Error("Unable to reach upstream inventory storage");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function createWebhookRepository(
   baseUrl: string,
   authToken?: string
@@ -74,7 +98,7 @@ function createWebhookRepository(
 
   return {
     async list(): Promise<InventoryEntry[]> {
-      const res = await fetch(normalizedBase, {
+      const res = await fetchUpstream(normalizedBase, {
         method: "GET",
         headers: buildHeaders(),
         cache: "no-store",
@@ -101,7 +125,7 @@ function createWebhookRepository(
 
     async get(id: string): Promise<InventoryEntry | null> {
       if (!isValidInventoryId(id)) return null;
-      const res = await fetch(`${normalizedBase}/${encodeURIComponent(id)}`, {
+      const res = await fetchUpstream(`${normalizedBase}/${encodeURIComponent(id)}`, {
         method: "GET",
         headers: buildHeaders(),
         cache: "no-store",
@@ -119,7 +143,7 @@ function createWebhookRepository(
       if (!clean) {
         throw new Error("Invalid inventory entry");
       }
-      const res = await fetch(normalizedBase, {
+      const res = await fetchUpstream(normalizedBase, {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify(clean),
@@ -133,7 +157,7 @@ function createWebhookRepository(
 
     async remove(id: string): Promise<boolean> {
       if (!isValidInventoryId(id)) return false;
-      const res = await fetch(`${normalizedBase}/${encodeURIComponent(id)}`, {
+      const res = await fetchUpstream(`${normalizedBase}/${encodeURIComponent(id)}`, {
         method: "DELETE",
         headers: buildHeaders(),
       });
@@ -145,7 +169,7 @@ function createWebhookRepository(
     },
 
     async clear(): Promise<void> {
-      const res = await fetch(normalizedBase, {
+      const res = await fetchUpstream(normalizedBase, {
         method: "DELETE",
         headers: buildHeaders(),
       });
@@ -162,18 +186,29 @@ function isSafeExternalStorageUrl(rawUrl: string): boolean {
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return false;
     }
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (
+      !host ||
       host === "localhost" ||
       host === "127.0.0.1" ||
       host === "::1" ||
-      host === "[::1]" ||
       host === "0.0.0.0" ||
       host === "169.254.169.254" ||
+      host === "100.100.100.200" ||
+      host === "metadata.google.internal" ||
       host.endsWith(".internal") ||
+      host.endsWith(".local") ||
+      host.startsWith("127.") ||
       host.startsWith("10.") ||
       host.startsWith("192.168.") ||
       host.startsWith("169.254.") ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe80:") ||
+      host.startsWith("::ffff:127.") ||
+      host.startsWith("::ffff:10.") ||
+      host.startsWith("::ffff:192.168.") ||
+      host.startsWith("::ffff:169.254.") ||
       /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
     ) {
       return false;
