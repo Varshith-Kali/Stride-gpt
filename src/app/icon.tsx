@@ -10,8 +10,9 @@ export default function Icon() {
         style={{
           width: 32,
           height: 32,
-          background: "#5A1216",
-          borderRadius: 8,
+          background: "linear-gradient(145deg, #6A161B 0%, #5A1216 55%, #3D0C0F 100%)",
+          borderRadius: 9,
+          border: "1px solid rgba(226, 197, 140, 0.35)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -25,26 +26,21 @@ export default function Icon() {
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="M16 2.5 L28 6.5 V15 C28 22 22.5 27.2 16 29.5 C9.5 27.2 4 22 4 15 V6.5 Z"
+            d="M2.5 16C5.6 9.8 10.4 6.5 16 6.5C21.6 6.5 26.4 9.8 29.5 16C26.4 22.2 21.6 25.5 16 25.5C10.4 25.5 5.6 22.2 2.5 16Z"
             stroke="#FFFFFF"
-            strokeWidth="1.8"
+            strokeWidth="2.2"
+            strokeLinecap="round"
             strokeLinejoin="round"
-            fill="none"
           />
           <circle
             cx="16"
-            cy="14.5"
-            r="4.2"
+            cy="16"
+            r="5.2"
             stroke="#E2C58C"
-            strokeWidth="1.8"
-            fill="none"
+            strokeWidth="2.1"
           />
-          <path
-            d="M19.1 17.6 L22 20.5"
-            stroke="#E2C58C"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          />
+          <circle cx="16" cy="16" r="2.2" fill="#E2C58C" />
+          <circle cx="18.2" cy="13.8" r="1" fill="#FFFFFF" />
         </svg>
       </div>
     ),

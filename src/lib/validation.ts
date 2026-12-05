@@ -6,7 +6,7 @@ import type {
   LlmImage,
 } from "@/lib/stride-engine";
 
-const APP_TYPES: ReadonlySet<AppType> = new Set<AppType>([
+export const APP_TYPES = [
   "Web application",
   "Mobile application",
   "Desktop application",
@@ -16,17 +16,26 @@ const APP_TYPES: ReadonlySet<AppType> = new Set<AppType>([
   "Agentic AI application",
   "Microservice architecture",
   "Other",
-]);
+] as const;
 
-const AUTH_METHODS: ReadonlySet<AuthMethod> = new Set<AuthMethod>([
+export const AUTH_METHODS = [
   "None",
   "Username/password",
   "OAuth 2.0",
+  "OIDC",
   "SAML",
   "SSO",
   "API keys",
   "JWT",
-]);
+  "Certificate-based",
+  "mTLS",
+] as const;
+
+const ALLOWED_APP_TYPES: ReadonlySet<AppType> = new Set<AppType>(APP_TYPES);
+
+const ALLOWED_AUTH_METHODS: ReadonlySet<AuthMethod> = new Set<AuthMethod>(
+  AUTH_METHODS
+);
 
 export const LIMITS = {
   APP_NAME: 200,
@@ -68,11 +77,12 @@ export function validateThreatModelInput(
     return null;
   }
 
-  if (!r.appType || !APP_TYPES.has(r.appType as AppType)) return null;
+  if (!r.appType || !ALLOWED_APP_TYPES.has(r.appType as AppType)) return null;
 
   if (!Array.isArray(r.authentication)) return null;
   const authentication = r.authentication.filter(
-    (a): a is AuthMethod => typeof a === "string" && AUTH_METHODS.has(a as AuthMethod)
+    (a): a is AuthMethod =>
+      typeof a === "string" && ALLOWED_AUTH_METHODS.has(a as AuthMethod)
   );
 
   return {

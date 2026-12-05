@@ -1,5 +1,5 @@
 import type { AppType, Threat } from "@/lib/stride-engine";
-import { sanitizeText, clamp } from "@/lib/validation";
+import { APP_TYPES, sanitizeText, clamp } from "@/lib/validation";
 import type {
   InventoryCounts,
   InventoryEntry,
@@ -8,17 +8,7 @@ import type {
   InventoryThreatItem,
 } from "./types";
 
-const ALLOWED_APP_TYPES: ReadonlySet<AppType> = new Set<AppType>([
-  "Web application",
-  "Mobile application",
-  "Desktop application",
-  "Cloud service/API",
-  "IoT device",
-  "Generative AI application",
-  "Agentic AI application",
-  "Microservice architecture",
-  "Other",
-]);
+const ALLOWED_APP_TYPES: ReadonlySet<AppType> = new Set<AppType>(APP_TYPES);
 
 const ALLOWED_STRIDE_CATEGORIES: ReadonlySet<InventoryStrideCategory> =
   new Set<InventoryStrideCategory>([

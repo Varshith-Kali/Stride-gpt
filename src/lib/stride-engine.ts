@@ -1,10 +1,19 @@
 import type { LlmConfig } from "@/lib/llm-config";
-import { sanitizeThreats, sanitizeText, clamp, LIMITS } from "@/lib/validation";
+import {
+  APP_TYPES,
+  AUTH_METHODS,
+  sanitizeThreats,
+  sanitizeText,
+  clamp,
+  LIMITS,
+} from "@/lib/validation";
 import {
   getDfdNodeId,
   reconcileDfdComponentThreats,
   sanitizeThreatIds,
 } from "@/lib/dfd-helpers";
+
+export { APP_TYPES, AUTH_METHODS };
 
 export interface LlmImage {
   mimeType: "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
@@ -12,25 +21,9 @@ export interface LlmImage {
   name: string;
 }
 
-export type AppType =
-  | "Web application"
-  | "Mobile application"
-  | "Desktop application"
-  | "Cloud service/API"
-  | "IoT device"
-  | "Generative AI application"
-  | "Agentic AI application"
-  | "Microservice architecture"
-  | "Other";
+export type AppType = (typeof APP_TYPES)[number];
 
-export type AuthMethod =
-  | "None"
-  | "Username/password"
-  | "OAuth 2.0"
-  | "SAML"
-  | "SSO"
-  | "API keys"
-  | "JWT";
+export type AuthMethod = (typeof AUTH_METHODS)[number];
 
 export interface ThreatModelInput {
   appName: string;

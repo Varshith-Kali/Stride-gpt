@@ -62,15 +62,17 @@ import {
   inventoryStore,
   buildEntry,
 } from "@/lib/inventory";
-import type {
-  AppType,
-  AuthMethod,
-  Threat,
-  ThreatModelResult,
-  MitigationResult,
-  DfdResult,
-  DfdTrustLevel,
-  SafetyMetricsResult,
+import {
+  APP_TYPES,
+  AUTH_METHODS,
+  type AppType,
+  type AuthMethod,
+  type Threat,
+  type ThreatModelResult,
+  type MitigationResult,
+  type DfdResult,
+  type DfdTrustLevel,
+  type SafetyMetricsResult,
 } from "@/lib/stride-engine";
 import {
   threatsToMarkdown,
@@ -121,28 +123,6 @@ const STRIDE_CATEGORIES = [
     desc: "Gaining unauthorized capabilities",
   },
 ] as const;
-
-const APP_TYPES: AppType[] = [
-  "Web application",
-  "Mobile application",
-  "Desktop application",
-  "Cloud service/API",
-  "IoT device",
-  "Generative AI application",
-  "Agentic AI application",
-  "Microservice architecture",
-  "Other",
-];
-
-const AUTH_METHODS: AuthMethod[] = [
-  "None",
-  "Username/password",
-  "OAuth 2.0",
-  "SAML",
-  "SSO",
-  "API keys",
-  "JWT",
-];
 
 const EXAMPLE_APPS = [
   {
@@ -1240,8 +1220,8 @@ function ToggleRow({
 function EmptyState() {
   return (
     <div className="text-center py-10 sm:py-16 px-4">
-      <div className="inline-flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-neutral-900 mb-5 sm:mb-6">
-        <BrandMark className="w-8 h-8 sm:w-9 sm:h-9 text-white" mono />
+      <div className="inline-flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-2xl brand-tile border border-gold-300/30 mb-5 sm:mb-6">
+        <BrandMark className="w-8 h-8 sm:w-9 sm:h-9" variant="brand" />
       </div>
       <h3 className="text-title text-neutral-900 mb-2">
         Your analysis will appear here

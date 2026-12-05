@@ -13,6 +13,7 @@ import {
   Archive,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BrandMark } from "@/components/brand-mark";
 import { ThreatModelStudio } from "@/components/threat-model-studio";
 import { ApiConfigDialog } from "@/components/api-config-dialog";
 import { useLLMConfig } from "@/hooks/use-llm-config";
@@ -155,10 +156,18 @@ export function NavBar({
     >
       <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 min-w-0">
         <Link href="/" className="flex items-center gap-3 shrink-0 min-w-0 group">
-          <span className="font-display text-[24px] sm:text-[28px] leading-none tracking-[-0.035em] whitespace-nowrap">
-            <span className="font-bold text-neutral-900">Threat</span>{" "}
-            <span className="font-semibold text-brand-800 transition-colors group-hover:text-brand-700">
-              Lens
+          <span className="flex items-center gap-2.5">
+            <span
+              className="w-8 h-8 rounded-[10px] brand-tile border border-gold-300/30 shadow-[0_2px_8px_-2px_rgba(90,18,22,0.45)] flex items-center justify-center shrink-0 transition-transform group-hover:scale-[1.03]"
+              aria-hidden="true"
+            >
+              <BrandMark className="w-[19px] h-[19px]" variant="brand" />
+            </span>
+            <span className="font-display text-[23px] sm:text-[26px] leading-none tracking-[-0.035em] whitespace-nowrap">
+              <span className="font-bold text-neutral-900">Threat</span>{" "}
+              <span className="font-semibold text-brand-800 transition-colors group-hover:text-brand-700">
+                Lens
+              </span>
             </span>
           </span>
           <span className="hidden md:inline-block h-4 w-px bg-gold-500/60" aria-hidden="true" />
@@ -321,6 +330,12 @@ export function Footer() {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-xs text-white/60 text-center sm:text-left">
           <div className="flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
+            <span
+              className="w-6 h-6 rounded-[7px] brand-tile border border-gold-300/30 flex items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              <BrandMark className="w-3.5 h-3.5" variant="brand" />
+            </span>
             <span className="font-display text-sm tracking-[-0.025em] whitespace-nowrap">
               <span className="font-semibold text-white/90">Threat</span>{" "}
               <span className="font-medium text-gold-300">Lens</span>
